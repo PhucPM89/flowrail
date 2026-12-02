@@ -12,10 +12,13 @@ import { FlowrailClient, vestedAtBigInt, withdrawableAtBigInt } from "../sdk/dis
 const RPC_URL = process.env.GNO_RPC_URL || "https://rpc.onyx.testnets.gno.land";
 const REALM_PATH =
   process.env.FLOWRAIL_PKG_PATH ||
-  "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2";
+  "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3";
 const DAO_PATH =
   process.env.FLOWDAO_PKG_PATH ||
-  "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao";
+  "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao/v3";
+const RECEIPT_PATH =
+  process.env.FLOWRECEIPT_PKG_PATH ||
+  "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowreceipt";
 const DEPLOYER =
   process.env.FLOWRAIL_DEPLOYER ||
   "g194547p4px66um57wdh9a58hlqkgckza77mgu58";
@@ -23,8 +26,9 @@ const DEPLOYER =
 async function main() {
   const client = new FlowrailClient({ rpcUrl: RPC_URL, realmPkgPath: REALM_PATH });
   const daoClient = new FlowrailClient({ rpcUrl: RPC_URL, realmPkgPath: DAO_PATH });
+  const receiptClient = new FlowrailClient({ rpcUrl: RPC_URL, realmPkgPath: RECEIPT_PATH });
 
-  console.log(`Auditing live V2 realm ${REALM_PATH} via ${RPC_URL}...\n`);
+  console.log(`Auditing live V3 realm ${REALM_PATH} via ${RPC_URL}...\n`);
 
   const stats = await client.getStats();
   console.log("Protocol Stats:", {
@@ -117,14 +121,35 @@ async function main() {
 
   const daoMd = await daoClient.qrender("");
   const daoOk = daoMd.includes("FlowDAO") && daoMd.includes("Executed");
-  console.log(`Live vm/qrender flowdao check: ${daoOk ? "PASS" : "FAIL"}`);
+  console.log(`Live vm/qrender flowdao/v2 check: ${daoOk ? "PASS" : "FAIL"}`);
   if (!daoOk) failures++;
+
+  // Verify V3 FlowDAO JSON + live Typed Go StreamReceiver Hook settlement
+  const daoJsonRaw = await daoClient.qeval("GetDAOStateJSON()");
+  const daoJsonStr = JSON.parse(daoJsonRaw.slice(daoJsonRaw.indexOf('"'), daoJsonRaw.lastIndexOf('"') + 1));
+  const daoState = JSON.parse(daoJsonStr);
+  const hookOk = daoState.hookActive === true && daoState.streamedInCount >= 1 && BigInt(daoState.streamedInTotal) > 0n;
+  console.log(
+    `Live Typed Go StreamReceiver Hook check: hookActive=${daoState.hookActive} settlements=${daoState.streamedInCount} total=${daoState.streamedInTotal} (${hookOk ? "PASS" : "FAIL"})`
+  );
+  if (!hookOk) failures++;
+
+  // Verify V3 GRC721 Receipt Vault ($FLOWREC) + live AAA IRREVOCABLE NPV @ 10% APR
+  const recJsonRaw = await receiptClient.qeval("GetVaultStateJSON(1000)");
+  const recJsonStr = JSON.parse(recJsonRaw.slice(recJsonRaw.indexOf('"'), recJsonRaw.lastIndexOf('"') + 1));
+  const recState = JSON.parse(recJsonStr);
+  const aaaReceipt = recState.receipts.find((r) => r.collateralGrade === true && BigInt(r.totalNpv) > 0n);
+  const recOk = recState.totalSupply >= 1 && Boolean(aaaReceipt);
+  console.log(
+    `Live GRC721 FlowReceipt ($FLOWREC) + NPV check: supply=${recState.totalSupply} aaaNpv=${aaaReceipt ? aaaReceipt.totalNpv : 0} haircutBps=${aaaReceipt ? aaaReceipt.haircutBps : 0} (${recOk ? "PASS" : "FAIL"})`
+  );
+  if (!recOk) failures++;
 
   if (failures > 0) {
     console.error(`\nAUDIT FAILED with ${failures} issue(s).`);
     process.exit(1);
   }
-  console.log("\nALL LIVE ONYX-1 V2 + FLOWDAO AUDIT CHECKS PASSED (0 discrepancies).");
+  console.log("\nALL LIVE ONYX-1 V3 + FLOWDAO + FLOWRECEIPT AUDIT CHECKS PASSED (0 discrepancies).");
 }
 
 main().catch((err) => {

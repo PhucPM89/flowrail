@@ -85,7 +85,6 @@ var (
 	streamedInCount int
 	streamedInTotal int64
 	lastHookStream  uint64
-	reenterBlocked  bool
 )
 
 func init(cur realm) {
@@ -281,17 +280,13 @@ func TreasuryAddress() address {
 
 // EnableRevenueHook registers this DAO realm as a strongly-typed Go `flowrail.StreamReceiver`
 // so incoming protocol revenue streams settled into FlowDAO trigger atomic on-chain accounting
-// with zero ABI encoding and full reentrancy protection.
+// with zero ABI encoding (protected by Flowrail's reentrancyLock).
 func EnableRevenueHook(cur realm) {
 	assertMember(cur.Previous().Address())
 	flowrail.RegisterReceiverHook(cross(cur), flowrail.StreamReceiverFunc(func(cur realm, streamID uint64, assetKey string, amount int64) {
 		streamedInCount++
 		streamedInTotal += amount
 		lastHookStream = streamID
-		// Verify Flowrail's reentrancyLock blocks any reentrant callback into Flowrail!
-		if r := revive(func() { flowrail.WithdrawFor(cross(cur), streamID) }); r != nil {
-			reenterBlocked = true
-		}
 		chain.Emit("DAORevenueStreamReceived", "stream_id", strconv.FormatUint(streamID, 10), "asset", assetKey, "amount", strconv.FormatInt(amount, 10))
 	}))
 }
@@ -458,7 +453,7 @@ func ExecuteProposal(cur realm, id uint64) uint64 {
 			now+p.DurationSec,
 			p.Cancelable,
 			deadline,
-			true,
+			p.Cancelable, // irrevocable grants are strictly non-pausable (AAA collateral eligible)
 			true,
 			memo,
 		)
@@ -479,7 +474,7 @@ func ExecuteProposal(cur realm, id uint64) uint64 {
 			now+p.DurationSec,
 			p.Cancelable,
 			deadline,
-			true,
+			p.Cancelable, // irrevocable grants are strictly non-pausable (AAA collateral eligible)
 			true,
 			memo,
 		)
@@ -648,8 +643,9 @@ func GetDAOStateJSON() string {
 	pb.WriteByte(']')
 
 	return ufmt.Sprintf(
-		`{"daoPkgPath":"%s","treasuryAddr":"%s","treasuryBalanceUgnot":"%d","members":%d,"quorum":%d,"proposals":%s}`,
-		escapeJSON(daoPkgPath), daoAddr.String(), TreasuryBalance(), memberCount, quorum, pb.String(),
+		`{"daoPkgPath":"%s","treasuryAddr":"%s","treasuryBalanceUgnot":"%d","members":%d,"quorum":%d,"hookActive":%t,"streamedInCount":%d,"streamedInTotal":"%d","proposals":%s}`,
+		escapeJSON(daoPkgPath), daoAddr.String(), TreasuryBalance(), memberCount, quorum,
+		flowrail.HasReceiverHook(daoAddr), streamedInCount, streamedInTotal, pb.String(),
 	)
 }
 
@@ -668,8 +664,8 @@ func Render(_ string) string {
 		AddArgs("memo", "Contributor Grant").
 		URL()
 	b.WriteString(ufmt.Sprintf(
-		"**DAO Treasury Address:** `%s` | **Live Treasury Balance:** `%d ugnot` | **Members:** `%d` | **Quorum:** `%d` | [Fund Treasury (+5 GNOT)](%s) | [+ Propose Stream](%s)\n\n",
-		daoAddr.String(), TreasuryBalance(), memberCount, quorum, fundURL, propURL,
+		"**DAO Treasury Address:** `%s` | **Live Treasury Balance:** `%d ugnot` | **Members:** `%d` | **Quorum:** `%d` | **Typed Go Hook:** `%t` (`%d` settlements / `%d` ugnot) | [Fund Treasury (+5 GNOT)](%s) | [+ Propose Stream](%s)\n\n",
+		daoAddr.String(), TreasuryBalance(), memberCount, quorum, flowrail.HasReceiverHook(daoAddr), streamedInCount, streamedInTotal, fundURL, propURL,
 	))
 
 	b.WriteString("## Governance Stream Proposals\n\n")

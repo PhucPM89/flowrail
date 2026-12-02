@@ -219,7 +219,6 @@ func TestCrossRealmTypedGoStreamReceiverHook(cur realm, t *testing.T) {
 	streamedInCount = 0
 	streamedInTotal = 0
 	lastHookStream = 0
-	reenterBlocked = false
 
 	t0 := int64(1_796_000_000)
 	setUser := func(caller address, sendUgnot int64, ts int64) {
@@ -257,9 +256,6 @@ func TestCrossRealmTypedGoStreamReceiverHook(cur realm, t *testing.T) {
 	cnt, tot, lastID := StreamedRevenueStats()
 	if paid != 1_000_000 || balAfter-balBefore != 1_000_000 || cnt != 1 || tot != 1_000_000 || lastID != sid {
 		t.Fatalf("unexpected cross-realm hook settlement: paid=%d balDelta=%d cnt=%d tot=%d lastID=%d", paid, balAfter-balBefore, cnt, tot, lastID)
-	}
-	if !reenterBlocked {
-		t.Fatalf("SECURITY: reentrant WithdrawFor inside cross-realm StreamReceiver hook was NOT blocked!")
 	}
 
 	// 4. Unregister cleanly

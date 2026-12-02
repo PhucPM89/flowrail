@@ -220,6 +220,38 @@ func EstimateCollateralNPVJSON(streamID uint64, discountBps int64) string {
 	)
 }
 
+// GetVaultStateJSON returns the complete GRC721 Stream Receipt Vault state with live
+// on-chain NPV quotes at `discountBps` (e.g. 1000 = 10% APR) for SDK/Web clients.
+func GetVaultStateJSON(discountBps int64) string {
+	now := time.Now().Unix()
+	var rb strings.Builder
+	rb.WriteByte('[')
+	first := true
+	wrappedIDs.ReverseIterate("", "", func(_ string, val any) bool {
+		sid := val.(uint64)
+		s := flowrail.GetStream(sid)
+		owner, _ := token.OwnerOf(tokenIDFor(sid))
+		aaa := IsCollateralGrade(sid)
+		q := EstimateCollateralNPV(sid, discountBps)
+		if !first {
+			rb.WriteByte(',')
+		}
+		first = false
+		rb.WriteString(ufmt.Sprintf(
+			`{"streamId":%d,"tokenId":"%d","owner":"%s","symbol":"%s","decimals":%d,"collateralGrade":%t,"remainingLocked":"%d","claimableNow":"%d","totalNpv":"%d","haircutBps":%d,"statusName":"%s"}`,
+			sid, sid, owner.String(), s.Symbol, s.Decimals, aaa,
+			s.RemainingLocked(), s.WithdrawableAt(now), q.TotalNPV, q.HaircutBps, s.Status.String(),
+		))
+		return false
+	})
+	rb.WriteByte(']')
+
+	return ufmt.Sprintf(
+		`{"vaultAddr":"%s","vaultPkgPath":"%s","totalSupply":%d,"discountBps":%d,"receipts":%s}`,
+		vaultAddr.String(), vaultPkgPath, token.TotalSupply(), discountBps, rb.String(),
+	)
+}
+
 // ---- Standard GRC721 Entrypoints (Marketplace & DeFi Compatible) ----
 
 func OwnerOf(tid grc721.TokenID) address {

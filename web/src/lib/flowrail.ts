@@ -111,10 +111,13 @@ export const ONYX_CONFIG = {
   gnowebUrl: process.env.NEXT_PUBLIC_GNOWEB_URL || "https://onyx.testnets.gno.land",
   flowrailPkgPath:
     process.env.NEXT_PUBLIC_FLOWRAIL_PKG_PATH ||
-    "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2",
+    "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3",
   flowdaoPkgPath:
     process.env.NEXT_PUBLIC_FLOWDAO_PKG_PATH ||
-    "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao",
+    "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao/v3",
+  flowreceiptPkgPath:
+    process.env.NEXT_PUBLIC_FLOWRECEIPT_PKG_PATH ||
+    "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowreceipt",
   fusdPkgPath:
     process.env.NEXT_PUBLIC_FUSD_PKG_PATH ||
     "gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowusd",
@@ -318,8 +321,47 @@ export interface FlowDAOStateDTO {
   treasuryBalanceUgnot: string;
   members: number;
   quorum: number;
+  hookActive?: boolean;
+  streamedInCount?: number;
+  streamedInTotal?: string;
   proposals: FlowDAOProposalDTO[];
   rawMarkdown: string;
+}
+
+export interface ReceiptNFTDTO {
+  streamId: number;
+  tokenId: string;
+  owner: string;
+  symbol: string;
+  decimals: number;
+  collateralGrade: boolean;
+  remainingLocked: string;
+  claimableNow: string;
+  totalNpv: string;
+  haircutBps: number;
+  statusName: string;
+}
+
+export interface ReceiptVaultStateDTO {
+  vaultAddr: string;
+  vaultPkgPath: string;
+  totalSupply: number;
+  discountBps: number;
+  receipts: ReceiptNFTDTO[];
+}
+
+export async function fetchLiveReceiptVault(
+  rpcUrl: string,
+  receiptPkgPath: string,
+  discountBps = 1000
+): Promise<ReceiptVaultStateDTO | null> {
+  if (!receiptPkgPath) return null;
+  try {
+    const raw = await abciQuery(rpcUrl, "vm/qeval", `${receiptPkgPath}.GetVaultStateJSON(${discountBps})`);
+    return JSON.parse(parseQEvalString(raw)) as ReceiptVaultStateDTO;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchLiveDAOState(rpcUrl: string, daoPkgPath: string): Promise<FlowDAOStateDTO | null> {
@@ -334,6 +376,9 @@ export async function fetchLiveDAOState(rpcUrl: string, daoPkgPath: string): Pro
       treasuryBalanceUgnot: string;
       members: number;
       quorum: number;
+      hookActive?: boolean;
+      streamedInCount?: number;
+      streamedInTotal?: string;
       proposals: {
         id: number;
         memo: string;
@@ -350,6 +395,9 @@ export async function fetchLiveDAOState(rpcUrl: string, daoPkgPath: string): Pro
       treasuryBalanceUgnot: parsed.treasuryBalanceUgnot,
       members: parsed.members,
       quorum: parsed.quorum,
+      hookActive: parsed.hookActive,
+      streamedInCount: parsed.streamedInCount,
+      streamedInTotal: parsed.streamedInTotal,
       proposals: parsed.proposals.map((p) => ({
         id: p.id,
         memo: p.memo,
@@ -457,14 +505,20 @@ export function estimateTxGasAndDeposits(messages: GnoCallMessage[]): {
     } else if (fn === "Approve" || fn === "Faucet" || fn === "FundTreasury") {
       msgGas = 10_000_000;
       maxDep = "350000ugnot";
+    } else if (fn === "Wrap" || fn === "UnwrapStream" || fn === "ClaimToOwner") {
+      msgGas = 24_000_000;
+      maxDep = "1500000ugnot";
     } else if (
       fn === "Pause" ||
       fn === "Resume" ||
       fn === "SetCancelDeadline" ||
       fn === "ApproveMilestone" ||
       fn === "TransferStream" ||
+      fn === "ApproveOperator" ||
       fn === "TopUp" ||
       fn === "ProposeStream" ||
+      fn === "ProposeGRC20Stream" ||
+      fn === "EnableRevenueHook" ||
       fn === "Vote"
     ) {
       msgGas = 14_000_000;

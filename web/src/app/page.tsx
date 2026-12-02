@@ -15,6 +15,7 @@ import {
   FlaskConical,
   Radio,
   Landmark,
+  Award,
 } from "lucide-react";
 import {
   ONYX_CONFIG,
@@ -22,12 +23,14 @@ import {
   StreamDTO,
   UnlockCalendarDTO,
   FlowDAOStateDTO,
+  ReceiptVaultStateDTO,
   GnoCallMessage,
   broadcastAdena,
   connectAdena,
   createSandboxData,
   fetchLiveProtocolData,
   fetchLiveDAOState,
+  fetchLiveReceiptVault,
   formatAmount,
   shortAddr,
   vestedAtBigInt,
@@ -39,8 +42,9 @@ import { CreateStreamPanel, CreateStreamPayload } from "@/components/CreateStrea
 import { BatchPayrollPanel, BatchPayrollPayload } from "@/components/BatchPayrollPanel";
 import { AuditPanel } from "@/components/AuditPanel";
 import { FlowDAOPanel, DAOProposalFormPayload } from "@/components/FlowDAOPanel";
+import { ReceiptVaultPanel } from "@/components/ReceiptVaultPanel";
 
-type TabId = "explorer" | "create" | "batch" | "dao" | "audit";
+type TabId = "explorer" | "create" | "batch" | "dao" | "vault" | "audit";
 
 // Deterministic SSR epoch prevents Next.js static prerender vs client hydration mismatch;
 // synced to real wall-clock immediately on client mount.
@@ -62,6 +66,8 @@ export default function FlowrailApp() {
   const [streams, setStreams] = useState<StreamDTO[]>(initialSandbox.streams);
   const [calendars, setCalendars] = useState<UnlockCalendarDTO[]>([]);
   const [daoState, setDaoState] = useState<FlowDAOStateDTO | null>(null);
+  const [vaultState, setVaultState] = useState<ReceiptVaultStateDTO | null>(null);
+  const [discountBps, setDiscountBps] = useState<number>(1000);
   const [auditMarkdown, setAuditMarkdown] = useState<string>(initialSandbox.auditMarkdown);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
@@ -78,10 +84,13 @@ export default function FlowrailApp() {
     if (mode !== "live" || !ONYX_CONFIG.flowrailPkgPath) return;
     setLoading(true);
     try {
-      const [data, dao] = await Promise.all([
+      const [data, dao, vault] = await Promise.all([
         fetchLiveProtocolData(ONYX_CONFIG.rpcUrl, ONYX_CONFIG.flowrailPkgPath),
         ONYX_CONFIG.flowdaoPkgPath
           ? fetchLiveDAOState(ONYX_CONFIG.rpcUrl, ONYX_CONFIG.flowdaoPkgPath)
+          : Promise.resolve(null),
+        ONYX_CONFIG.flowreceiptPkgPath
+          ? fetchLiveReceiptVault(ONYX_CONFIG.rpcUrl, ONYX_CONFIG.flowreceiptPkgPath, discountBps)
           : Promise.resolve(null),
       ]);
       if (data.stats.chainNow > 0) {
@@ -92,12 +101,13 @@ export default function FlowrailApp() {
       setCalendars(data.calendars);
       setAuditMarkdown(data.auditMarkdown);
       setDaoState(dao);
+      setVaultState(vault);
     } catch (e) {
       setWalletErr(e instanceof Error ? e.message : "Failed to query Onyx RPC");
     } finally {
       setLoading(false);
     }
-  }, [mode]);
+  }, [mode, discountBps]);
 
   useEffect(() => {
     if (mode === "live") {
@@ -116,6 +126,9 @@ export default function FlowrailApp() {
         treasuryBalanceUgnot: "5000000",
         members: 3,
         quorum: 1,
+        hookActive: true,
+        streamedInCount: 1,
+        streamedInTotal: "500000",
         proposals: [
           {
             id: 1,
@@ -128,6 +141,27 @@ export default function FlowrailApp() {
           },
         ],
         rawMarkdown: "",
+      });
+      setVaultState({
+        vaultAddr: "g1d9h8vhmjv4347v6lta047h6lta047h6lw4854z",
+        vaultPkgPath: "gno.land/r/sandbox/flowreceipt",
+        totalSupply: 1,
+        discountBps,
+        receipts: [
+          {
+            streamId: 4,
+            tokenId: "4",
+            owner: "g1d9h8vhmjv4347v6lta047h6lta047h6lw4854z",
+            symbol: "GNOT",
+            decimals: 6,
+            collateralGrade: true,
+            remainingLocked: "250000000",
+            claimableNow: "16000000",
+            totalNpv: "249980000",
+            haircutBps: 1,
+            statusName: "Active",
+          },
+        ],
       });
     }
   }, [mode, refreshLive]);
@@ -861,6 +895,124 @@ export default function FlowrailApp() {
     );
   };
 
+  const handleWrapStream = async (streamId: number) => {
+    if (mode === "live") {
+      const caller = requireWallet();
+      if (!ONYX_CONFIG.flowreceiptPkgPath || !vaultState?.vaultAddr) {
+        throw new Error("FlowReceipt vault not loaded yet");
+      }
+      await broadcastAdena(
+        [
+          {
+            type: "/vm.m_call",
+            value: {
+              caller,
+              send: "",
+              pkg_path: ONYX_CONFIG.flowrailPkgPath,
+              func: "ApproveOperator",
+              args: [String(streamId), vaultState.vaultAddr],
+            },
+          },
+          {
+            type: "/vm.m_call",
+            value: {
+              caller,
+              send: "",
+              pkg_path: ONYX_CONFIG.flowreceiptPkgPath,
+              func: "Wrap",
+              args: [String(streamId)],
+            },
+          },
+        ],
+        "Flowrail Atomic Wrap -> $FLOWREC NFT"
+      );
+      await refreshLive();
+      return;
+    }
+    const target = streams.find((x) => x.id === streamId);
+    if (!target) throw new Error(`Stream #${streamId} not found`);
+    setVaultState((prev) =>
+      prev
+        ? {
+            ...prev,
+            totalSupply: prev.totalSupply + 1,
+            receipts: [
+              {
+                streamId: target.id,
+                tokenId: String(target.id),
+                owner: walletAddr || target.recipient,
+                symbol: target.symbol,
+                decimals: target.decimals,
+                collateralGrade: !target.cancelable && !target.pausable && target.status === 0,
+                remainingLocked: target.remainingLocked,
+                claimableNow: withdrawableAtBigInt(target, Math.floor(nowSec)).toString(),
+                totalNpv: target.remainingLocked,
+                haircutBps: 0,
+                statusName: target.statusName,
+              },
+              ...prev.receipts.filter((r) => r.streamId !== target.id),
+            ],
+          }
+        : prev
+    );
+  };
+
+  const handleClaimReceipt = async (streamId: number) => {
+    if (mode === "live") {
+      const caller = requireWallet();
+      await broadcastAdena(
+        [
+          {
+            type: "/vm.m_call",
+            value: {
+              caller,
+              send: "",
+              pkg_path: ONYX_CONFIG.flowreceiptPkgPath,
+              func: "ClaimToOwner",
+              args: [String(streamId)],
+            },
+          },
+        ],
+        "FlowReceipt ClaimToOwner"
+      );
+      await refreshLive();
+      return;
+    }
+    await handleWithdraw(streamId);
+  };
+
+  const handleUnwrapReceipt = async (streamId: number) => {
+    if (mode === "live") {
+      const caller = requireWallet();
+      await broadcastAdena(
+        [
+          {
+            type: "/vm.m_call",
+            value: {
+              caller,
+              send: "",
+              pkg_path: ONYX_CONFIG.flowreceiptPkgPath,
+              func: "UnwrapStream",
+              args: [String(streamId)],
+            },
+          },
+        ],
+        "FlowReceipt UnwrapStream"
+      );
+      await refreshLive();
+      return;
+    }
+    setVaultState((prev) =>
+      prev
+        ? {
+            ...prev,
+            totalSupply: Math.max(0, prev.totalSupply - 1),
+            receipts: prev.receipts.filter((r) => r.streamId !== streamId),
+          }
+        : prev
+    );
+  };
+
   const filteredStreams = useMemo(() => {
     return streams.filter((s) => {
       if (filter === "active") return s.status === 0;
@@ -1003,6 +1155,7 @@ export default function FlowrailApp() {
                 { id: "create", label: "Curve Studio", icon: Sparkles },
                 { id: "batch", label: "DAO Batch Payroll", icon: Users },
                 { id: "dao", label: "FlowDAO Treasury", icon: Landmark },
+                { id: "vault", label: "Receipt Vault ($FLOWREC)", icon: Award },
                 { id: "audit", label: "Audit & Unlock Calendar", icon: ShieldCheck },
               ] as const
             ).map((item) => {
@@ -1156,6 +1309,22 @@ export default function FlowrailApp() {
             onProposeStream={handleProposeDAOStream}
             onVoteProposal={handleVoteDAO}
             onExecuteProposal={handleExecuteDAO}
+            onOpenStream={(streamId) => {
+              setTab("explorer");
+              setSelectedId(streamId);
+            }}
+          />
+        )}
+        {tab === "vault" && (
+          <ReceiptVaultPanel
+            vaultState={vaultState}
+            streams={streams}
+            isLiveMode={mode === "live"}
+            discountBps={discountBps}
+            onChangeDiscountBps={setDiscountBps}
+            onWrapStream={handleWrapStream}
+            onClaimToOwner={handleClaimReceipt}
+            onUnwrapStream={handleUnwrapReceipt}
             onOpenStream={(streamId) => {
               setTab("explorer");
               setSelectedId(streamId);

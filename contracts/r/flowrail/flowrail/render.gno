@@ -69,7 +69,7 @@ func renderHome(res *mux.ResponseWriter, _ *mux.Request) {
 	base := realmRelPath()
 
 	var b strings.Builder
-	b.WriteString("# Flowrail v2 — Programmable Token Streaming, Vesting & DAO Payroll\n\n")
+	b.WriteString("# Flowrail — Programmable Token Streaming, Vesting & DAO Payroll\n\n")
 	b.WriteString("Composable multi-asset (`ugnot` + GRC20) streaming, cliff vesting, milestone tranches, cross-realm DAO treasury streams (`banker.IsCanonical`), pull-safe cancellation, and stream splitting on Gno.land.\n\n")
 	b.WriteString(renderNav())
 
@@ -392,7 +392,7 @@ func renderUnlockCalendar(res *mux.ResponseWriter, req *mux.Request) {
 
 func renderAudit(res *mux.ResponseWriter, _ *mux.Request) {
 	var b strings.Builder
-	b.WriteString("# Flowrail v2 — Live O(1) Solvency & Conservation Audit\n\n")
+	b.WriteString("# Flowrail — Live O(1) Solvency & Conservation Audit\n\n")
 	b.WriteString("Verifies `ActiveLocked == TotalDeposited - TotalWithdrawn - TotalRefunded` and `LiveCustodyBalance >= ActiveLocked` in constant `O(1)` gas per asset.\n\n")
 	b.WriteString(renderNav())
 

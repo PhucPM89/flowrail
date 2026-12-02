@@ -4,14 +4,15 @@
 
 **Programmable Token Streaming, Milestone-Gated Vesting, Cross-Realm DAO Treasury Streaming & Proof-of-Lock Unlock Calendars**
 
-[![Testnet](https://img.shields.io/badge/Testnet-onyx--1%20%7C%20v1.8.0-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2)
+[![Testnet](https://img.shields.io/badge/Testnet-onyx--1%20%7C%20v1.8.0-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3)
 [![CI](https://img.shields.io/github/actions/workflow/status/PhucPM89/flowrail/ci.yml?branch=main&style=for-the-badge&label=CI%20%26%20Live%20Audit)](https://github.com/PhucPM89/flowrail/actions/workflows/ci.yml)
 [![VM Tests](https://img.shields.io/badge/GnoVM%20%2B%20SDK-39%2F39%20PASS-0ea5e9?style=for-the-badge)](#verification--real-internet-e2e-audit)
-[![Live Solvency](https://img.shields.io/badge/O(1)%20Solvency-VERIFIED%20PASS-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:audit)
-[![Cross-Realm DAO](https://img.shields.io/badge/FlowDAO-LIVE%20ON--CHAIN-8b5cf6?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao)
+[![Live Solvency](https://img.shields.io/badge/O(1)%20Solvency-VERIFIED%20PASS-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:audit)
+[![GRC721 Vault](https://img.shields.io/badge/GRC721%20FLOWREC-LIVE%20%2B%20NPV-f59e0b?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowreceipt)
+[![Cross-Realm DAO](https://img.shields.io/badge/FlowDAO%20v3-LIVE%20%2B%20GO%20HOOK-8b5cf6?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao/v3)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate?style=for-the-badge)](#license)
 
-[**Live Web dApp (Vercel)**](https://flowrail-xi.vercel.app) · [**Flowrail V2 On-Chain**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2) · [**Live FlowDAO Realm**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao) · [**Proof-of-Lock Calendar**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:lock/ugnot) · [**Live Solvency Audit**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:audit) · [**Pure Math Package**](https://onyx.testnets.gno.land/p/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowcurve) · [**Security Model**](SECURITY.md)
+[**Live Web dApp (Vercel)**](https://flowrail-xi.vercel.app) · [**Flowrail V3 On-Chain**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3) · [**GRC721 Receipt Vault (`$FLOWREC`)**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowreceipt) · [**Live FlowDAO v3 (Typed Go Hook)**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao/v3) · [**Proof-of-Lock Calendar**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:lock/ugnot) · [**Live Solvency Audit**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:audit) · [**Pure Math (`flowcurve/v2`)**](https://onyx.testnets.gno.land/p/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowcurve/v2) · [**Security Model**](SECURITY.md)
 
 *Flowrail is an independent, community-built open-source protocol deployed on the `onyx-1` testnet and is not affiliated with or officially endorsed by Gno.land.*
 
@@ -31,28 +32,31 @@
 
 ---
 
-## Live Onyx Testnet Deployment (`onyx-1`)
+## Live Onyx Testnet Deployment (`onyx-1` — Full V3 Suite Live)
 
-All four packages are deployed, enabled, and live on `onyx-1`:
+All **five modular packages** are deployed, enabled, seeded, and audited live on `onyx-1`:
 
 | Layer | Live `gnoweb` Path | Status / On-Chain Verification |
 | :--- | :--- | :--- |
-| **Pure Curve Math** | [`p/g194...gu58/flowcurve`](https://onyx.testnets.gno.land/p/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowcurve) | Live (`Block 1559059`, `16.53M gas`) |
-| **FlowUSD GRC20** | [`r/g194...gu58/flowusd`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowusd) | Live on `onyx-1` (registered in `r/nt/grc20reg/v0`) |
-| **Flowrail Core V2** | [`r/g194...gu58/flowrail/v2`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2) | Live (`Block 1559988`, enabled `1559999`, Custody: `g1ergyvva03qddu086cwm8qme702ehhf6duxkf86`) |
-| **FlowDAO Consumer** | [`r/g194...gu58/flowdao`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao) | **Live on `onyx-1`** (`Block 1559832`, cross-realm `banker.IsCanonical` DAO treasury) |
-| **Stream Receipt Vault** | `contracts/r/flowrail/flowreceipt` | **GnoVM `v1.8.0` Verified** (`p/nt/grc721/v0` atomic `ApproveOperator` + `Wrap`; ready for `v3` testnet rollout) |
-| **Proof-of-Lock Calendar** | [`r/g194...gu58/flowrail/v2:lock/ugnot`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:lock/ugnot) | Live 24h / 7d / 30d / 90d / >90d unlock horizon buckets |
-| **Live Solvency Audit** | [`r/g194...gu58/flowrail/v2:audit`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:audit) | **`PASS`** (`O(1)` solvency verified for `GNOT` & `FUSD`, `surplus=0`) |
+| **Pure Curve & NPV Math** | [`p/g194...gu58/flowcurve/v2`](https://onyx.testnets.gno.land/p/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowcurve/v2) | **Live** (`Block 1570415`, 128-bit `MulDiv`, `MulDivCeil`, integer `DiscountedNPV`) |
+| **FlowUSD GRC20** | [`r/g194...gu58/flowusd`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowusd) | **Live** on `onyx-1` (registered in `r/nt/grc20reg/v0`) |
+| **Flowrail Core V3** | [`r/g194...gu58/flowrail/v3`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3) | **Live** (`Block 1570428`, Custody: `g1rlugft3xupzhdp7eyyue6gkpnf5z4usrwz2rg6`, Typed Go Hooks + Slope-Delta + M-of-N Committees) |
+| **FlowDAO v3 Consumer** | [`r/g194...gu58/flowdao/v3`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao/v3) | **Live** (`Block 1570507`, multi-asset DAO + active Typed Go `StreamReceiver` hook settled live on-chain) |
+| **GRC721 Receipt Vault** | [`r/g194...gu58/flowreceipt`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowreceipt) | **Live** (`Block 1570442`, Vault: `g1vzjkgatxtqeagq0hvk5xrcz3nteky2cn74rxrl`, `$FLOWREC #1` `AAA IRREVOCABLE` + live `NPV @ 10% APR`) |
+| **Proof-of-Lock Calendar** | [`r/g194...gu58/flowrail/v3:lock/ugnot`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:lock/ugnot) | **Live** 24h / 7d / 30d / 90d / >90d unlock horizon buckets (`EXACT` conservation) |
+| **Live Solvency Audit** | [`r/g194...gu58/flowrail/v3:audit`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:audit) | **`PASS`** (`O(1)` solvency verified for `GNOT` & `FUSD`, `surplus=0`) |
 
-### Live Seeded On-Chain Transactions (`onyx-1`)
+### Live Seeded On-Chain Transactions (`onyx-1` V3)
 
-| Stream | Curve & V2 Feature Demonstrated Live | Asset | Block | TX Hash | Live Link |
+| Stream | V3 / Gno-Native Feature Demonstrated Live | Asset | Block | TX Hash | Live Link |
 | :---: | :--- | :---: | :---: | :--- | :--- |
-| **#1** | **Cross-Realm FlowDAO Proposal Execution** (`banker.IsCanonical`, `1.0 GNOT`, 3d `CancelDeadline`) | `GNOT` | `1560033` | `h+l+QHdNFwuma1rOtjse8YxU/s0LswzVibNRmm6i90A=` | [View `:stream/1`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:stream/1) |
-| **#2** | **Irrevocable Cubic (`t^3`) Retention Curve** (`1.5 GNOT`, live ticking) | `GNOT` | `1560034` | `ckPZELRxD9vRpyxi+nDZv48MZVuPbyCGCQ0YGzYWKrY=` | [View `:stream/2`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:stream/2) |
-| **#3** | **30% Cliff + Linear (`3,000 FUSD`)** + **`SetCancelDeadline`** (`1560059`) + **Permissionless `WithdrawFor`** (`1560060`) | `FUSD` | `1560058` | `CB8bmsXiTdh926hsubn3Z7IIt7Ha3KL+0Ks4tkyjXrQ=` | [View `:stream/3`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:stream/3) |
-| **#4** | **Milestone-Gated Builder Retention Tranches** (`4,000 FUSD`, 3 tranches with approval gates) | `FUSD` | `1560072` | `a/U5RlFxVGyeCJEEx17aO7me1lr7BWWyDfUOkFls9OM=` | [View `:stream/4`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:stream/4) |
+| **#1** | **Cross-Realm Irrevocable DAO Grant → Wrapped into `AAA IRREVOCABLE` `$FLOWREC #1` GRC721 NFT** (`2.0 GNOT`, 180d, live on-chain **NPV @ 10% APR = `1.9522 GNOT`, `-2.38%` haircut**) | `GNOT` | `1570468` | `odcCvcaeDaeU5swKa1o53DZd/Cpe6Dhjug5yWhPe3d8=` | [View `$FLOWREC`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowreceipt) · [`:stream/1`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:stream/1) |
+| **#2** | **Cross-Realm Multi-Asset GRC20 DAO Stream** (`1,500 FUSD`, 30d, 7d `CancelDeadline`) | `FUSD` | `1570470` | `zDYaxhj6+l3uz3PUfpW76pVvt+uUxegU+So96Ihyab8=` | [View `:stream/2`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:stream/2) |
+| **#4** | **FlowDAO v3 Cross-Realm Canonical Banker Grant** (`1.0 GNOT`, `banker.IsCanonical`, 3d `CancelDeadline`) | `GNOT` | `1570524` | `CbHUU5ylbmsi8l1pMTa2u6t+QtwB0MSW5IYzDrLcJsE=` | [View `flowdao/v3`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao/v3) · [`:stream/4`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:stream/4) |
+| **#5** | **LIVE Typed Go `StreamReceiver` Hook Firing on `WithdrawFor(5)`** (`1.0 GNOT` revenue rail into `flowdao/v3`, zero-ABI hook settled `336,388 ugnot` atomically!) | `GNOT` | `1570527` | `n77Z4GzaIfHfe6dfkNwq8SB6XsM06+HNV30tOsXOMSY=` | [View `flowdao/v3`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao/v3) · [`:stream/5`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:stream/5) |
+| **#6** | **Irrevocable Cubic (`t^3`) Retention Curve** (`1.5 GNOT`, 14d convex curve) | `GNOT` | `1570528` | `FXjrnifxYk2SrwYk4xEjdQY+H2U1Ga2ugiox6h70UsA=` | [View `:stream/6`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:stream/6) |
+| **#7** | **30% Cliff + Linear (`3,000 FUSD`)** + **`SetCancelDeadline`** (`1570531`) + **Permissionless `WithdrawFor`** (`1570532`, `901.50 FUSD` settled) | `FUSD` | `1570532` | `m1hBIj63fWLeRlZPibTzrvjUoHmGZln7lB4OhuIzqag=` | [View `:stream/7`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:stream/7) |
+| **#8** | **Milestone-Gated Tranches (`4,000 FUSD`) + Immutable `2-of-3` Milestone Committee** (`SetMilestoneCommittee`) | `FUSD` | `1570534` | `IrmlEVGTX9T3YwkxF8hMXY0jiVPlKQWnMbzB3xUduP0=` | [View `:stream/8`](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:stream/8) |
 
 ---
 
@@ -136,18 +140,19 @@ cd sdk && npm test
 ```
 Verifies 128-bit BigInt overflow safety, fractional 60fps timestamp flooring, 250 randomized monotonic linear schedules, Cliff+Linear (proportional & custom lump-sum), Exponential (`t²/t³/t⁴`), Milestone Tranche approval gates, Pause/Resume freeze continuity, Pull-Safe Cancel, dynamic gas/storage-deposit estimation, M-of-N committee, multi-asset GRC20 DAO, and atomic **2-msg** GRC721 receipt wrap bundles (`ApproveOperator` + `Wrap`).
 
-### 3. Live Internet Audit Against `onyx-1` (`0 Discrepancies`)
-Run this script at any time to audit live `flowrail/v2` and `flowdao` over HTTPS directly from `rpc.onyx.testnets.gno.land`:
+### 3. Live Internet Audit Against `onyx-1` V3 (`0 Discrepancies`)
+Run this script at any time to audit live `flowrail/v3`, `flowdao/v3`, and `flowreceipt` over HTTPS directly from `rpc.onyx.testnets.gno.land`:
 ```bash
 cd sdk && npm install && npm run build
 node scripts/audit-live-onyx.mjs
 ```
 Verified live on `onyx-1`:
-- **Solvency (`O(1)`):** `FUSD` (`6,093.70 locked == 6,093.70 live`, `906.30 withdrawn via WithdrawFor`) & `GNOT` (`2.50 locked == 2.50 live`) → **`PASS` (`surplus=0`)**
+- **Solvency (`O(1)`):** `FUSD` (`7,598.50 locked == 7,598.50 live`, `901.50 withdrawn via WithdrawFor`) & `GNOT` (`6.1636 locked == 6.1636 live`, `0.3364 settled into FlowDAO via Typed Go Hook`) → **`PASS` (`surplus=0`)**
 - **Unlock Calendar Conservation:** `claimableNow + 24h + 7d + 30d + 90d + >90d === totalLocked === activeLocked` (`EXACT` for both `GNOT` and `FUSD`)
-- **Cross-Realm Ownership:** Stream #1 confirmed live with `sender = flowdao realm address` + `cancelDeadline` set via cross-realm call
-- **Bitwise SDK Parity:** `4/4` live V2 streams matched `vestedAtBigInt === vestedNow` and `withdrawableAtBigInt === withdrawableNow` to the exact single micro-unit
-- **Live `gnoweb` Routes:** All 11 public routes (`flowcurve`, `flowusd`, `flowrail/v2`, `:audit`, `:lock/ugnot`, `:json`, `:stream/1..4`, `flowdao`) return `HTTP 200`.
+- **Live Typed Go `StreamReceiver` Hook:** `flowdao/v3` `hookActive=true`, `settlements=1`, `total=336,388 ugnot` settled atomically on `WithdrawFor(5)`
+- **Live GRC721 `$FLOWREC` + On-Chain NPV Bond Pricing:** `supply=1`, `AAA IRREVOCABLE`, `NPV @ 10% APR = 1.952239 GNOT` (`-2.38%` haircut)
+- **Bitwise SDK Parity:** `8/8` live V3 streams matched `vestedAtBigInt === vestedNow` and `withdrawableAtBigInt === withdrawableNow` to the exact single micro-unit
+- **Live `gnoweb` Routes:** All public routes (`flowcurve/v2`, `flowusd`, `flowrail/v3`, `:audit`, `:lock/ugnot`, `flowdao/v3`, `flowreceipt`) return `HTTP 200`.
 
 See [SECURITY.md](SECURITY.md) for the complete threat model and Gno `v1.8.0` capability-security breakdown.
 

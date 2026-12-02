@@ -116,9 +116,12 @@ export function FlowDAOPanel({
             </div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">Treasury Realm Address</div>
-            <div className="mt-1 font-mono text-sm font-semibold text-slate-200">
-              {daoState?.treasuryAddr ? shortAddr(daoState.treasuryAddr) : "—"}
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">Typed Go StreamReceiver Hook</div>
+            <div className="mt-1 font-mono text-sm font-semibold text-violet-300">
+              {daoState?.hookActive ? "ACTIVE (Zero-ABI)" : "Inactive"}
+            </div>
+            <div className="mt-0.5 font-mono text-[11px] text-slate-400">
+              {daoState?.streamedInCount ?? 0} settlements · {formatAmount(daoState?.streamedInTotal || "0", 6, 2)} GNOT in
             </div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
