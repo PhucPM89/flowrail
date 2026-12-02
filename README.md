@@ -6,7 +6,7 @@
 
 [![Testnet](https://img.shields.io/badge/Testnet-onyx--1%20%7C%20v1.8.0-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2)
 [![CI](https://img.shields.io/github/actions/workflow/status/PhucPM89/flowrail/ci.yml?branch=main&style=for-the-badge&label=CI%20%26%20Live%20Audit)](https://github.com/PhucPM89/flowrail/actions/workflows/ci.yml)
-[![VM Tests](https://img.shields.io/badge/GnoVM%20%2B%20SDK-34%2F34%20PASS-0ea5e9?style=for-the-badge)](#verification--real-internet-e2e-audit)
+[![VM Tests](https://img.shields.io/badge/GnoVM%20%2B%20SDK-35%2F35%20PASS-0ea5e9?style=for-the-badge)](#verification--real-internet-e2e-audit)
 [![Live Solvency](https://img.shields.io/badge/O(1)%20Solvency-VERIFIED%20PASS-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:audit)
 [![Cross-Realm DAO](https://img.shields.io/badge/FlowDAO-LIVE%20ON--CHAIN-8b5cf6?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate?style=for-the-badge)](#license)
@@ -112,7 +112,7 @@ flowchart LR
 
 Flowrail V2 has been verified both locally on **GnoVM `v1.8.0`** and directly against the live **`onyx-1`** network over HTTPS:
 
-### 1. Local GnoVM Unit, Scaling, Cross-Realm, Committee, Fuzzing & GRC721 Suite (`24/24 PASS`)
+### 1. Local GnoVM Unit, Scaling, Cross-Realm, Committee, Fuzzing & GRC721 Suite (`25/25 PASS`)
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/test-gno.ps1
 ```
@@ -126,7 +126,7 @@ powershell -ExecutionPolicy Bypass -File scripts/test-gno.ps1
   - `TestStatefulRandomizedInvariantFuzz`: **120-step deterministic randomized stateful fuzzer** across all lifecycle transitions asserting `O(1)` solvency, exact stream-sum conservation, status counters, and Slope-Delta daily emission conservation after every step
   - `TestO1ScalingAt200Streams`: proves `O(1)` `GetStatsJSON`, `O(1)` `VerifyAccounting`, and paginated `AuditStreamSum` conservation across 200 live streams
   - `TestConservationOfFundsInvariant`: prime-amount multi-actor stress test across all curves, nested 2-level splits, batch excess refund, pause/resume, top-up, pull-safe cancel, and full drain down to strictly `0` locked dust
-- `r/flowrail/flowdao`: **2/2 PASS** (`TestCrossRealmDAOStreamingLifecycle` + `TestCrossRealmGRC20DAOStreaming` — native `ugnot` canonical banker & GRC20 `FUSD` cross-realm DAO streaming)
+- `r/flowrail/flowdao`: **3/3 PASS** (`TestCrossRealmDAOStreamingLifecycle`, `TestCrossRealmGRC20DAOStreaming`, and `TestSingleMemberCannotHijackQuorum` — native `ugnot` canonical banker, GRC20 `FUSD` cross-realm DAO streaming, and quorum-gated membership/quorum protection)
 - `r/flowrail/flowreceipt`: **1/1 PASS** (`TestGRC721StreamReceiptLifecycle` — atomic 1-tx `ApproveOperator` + `Wrap` blocking hijackers, `AAA IRREVOCABLE` collateral grading, NFT transfer, permissionless `ClaimToOwner`, and zero-zombie `UnwrapStream` on active & canceled streams).
 
 ### 2. `@flowrail/sdk` Unit & Property Suite (`10/10 PASS`)

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/r/flowrail/flowrail"
 	"gno.land/r/flowrail/flowusd"
@@ -122,5 +123,52 @@ func TestCrossRealmGRC20DAOStreaming(cur realm, t *testing.T) {
 	}
 	if ok, msg := flowrail.VerifyAccounting(fusdKey); !ok {
 		t.Fatalf("FUSD accounting failed: %s", msg)
+	}
+}
+
+func TestSingleMemberCannotHijackQuorum(cur realm, t *testing.T) {
+	founder := testutils.TestAddress("hijack_founder")
+	member2 := testutils.TestAddress("hijack_member2")
+	member3 := testutils.TestAddress("hijack_member3")
+	sybil := testutils.TestAddress("hijack_sybil")
+
+	// Reset DAO state to single founder bootstrap
+	members = avl.NewTree()
+	members.Set(founder.String(), true)
+	memberCount = 1
+	quorum = 1
+
+	t0 := int64(950_000)
+	setUser := func(caller address, ts int64) {
+		ctx := testing.GetContext()
+		ctx.Time = time.Unix(ts, 0)
+		ctx.OriginCaller = caller
+		ctx.CurrentRealm = testing.NewUserRealm(caller)
+		ctx.OriginSend = nil
+		testing.SetContext(ctx)
+	}
+
+	// Bootstrap 2nd member & raise quorum to 2
+	setUser(founder, t0)
+	AddMember(cross(cur), member2, 2)
+
+	// CRITICAL #1 Regression: Single rogue member MUST NOT be able to call AddMember to lower quorum or add sybil!
+	setUser(member2, t0+10)
+	if r := revive(func() { AddMember(cross(cur), sybil, 1) }); r == nil {
+		t.Fatalf("CRITICAL: single member bypassed quorum via AddMember!")
+	}
+
+	// Single member proposes adding member3 -> cannot execute with only 1/2 votes!
+	cfgID := ProposeMemberChange(cross(cur), member3, true, 2, "Add 3rd council member")
+	if r := revive(func() { ExecuteConfigProposal(cross(cur), cfgID) }); r == nil {
+		t.Fatalf("config proposal executed without reaching quorum!")
+	}
+
+	// Founder votes -> reaches 2/2 quorum -> executes cleanly!
+	setUser(founder, t0+20)
+	VoteConfigProposal(cross(cur), cfgID)
+	ExecuteConfigProposal(cross(cur), cfgID)
+	if memberCount != 3 || quorum != 2 {
+		t.Fatalf("expected memberCount=3 quorum=2 after config proposal, got %d/%d", memberCount, quorum)
 	}
 }

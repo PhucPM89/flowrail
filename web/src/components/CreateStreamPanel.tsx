@@ -39,7 +39,7 @@ export function CreateStreamPanel({ nowSec, onSubmit }: CreateStreamPanelProps) 
   const [curveKind, setCurveKind] = useState<CurveKind>(1);
   const [assetChoice, setAssetChoice] = useState<"ugnot" | "flowusd">("ugnot");
   const [recipient, setRecipient] = useState("g1d9h8vhmjv4347v2lta047h6lta047h6lv2jfvy");
-  const [amountDisplay, setAmountDisplay] = useState("100");
+  const [amountDisplay, setAmountDisplay] = useState("0.5");
   const [durationHours, setDurationHours] = useState(24);
   const [cliffPct, setCliffPct] = useState(25);
   const [cliffLumpPct, setCliffLumpPct] = useState(30);
@@ -153,6 +153,10 @@ export function CreateStreamPanel({ nowSec, onSubmit }: CreateStreamPanelProps) 
     setBusy(true);
     setStatusMsg(null);
     try {
+      const cleanRec = recipient.trim();
+      if (!/^g1[a-z0-9]{38}$/.test(cleanRec)) {
+        throw new Error("Invalid Gno address: must be a 40-character bech32 g1... address.");
+      }
       if (curveKind === 2) {
         for (let i = 1; i < tranches.length; i++) {
           if (tranches[i].offsetPct <= tranches[i - 1].offsetPct) {
@@ -201,7 +205,10 @@ export function CreateStreamPanel({ nowSec, onSubmit }: CreateStreamPanelProps) 
               <button
                 type="button"
                 key={choice}
-                onClick={() => setAssetChoice(choice)}
+                onClick={() => {
+                  setAssetChoice(choice);
+                  setAmountDisplay(choice === "ugnot" ? "0.5" : "100");
+                }}
                 className={`rounded-lg px-3 py-1.5 font-mono font-medium transition ${
                   assetChoice === choice
                     ? "bg-emerald-500 text-slate-950"

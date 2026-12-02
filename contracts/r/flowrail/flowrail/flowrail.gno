@@ -1001,6 +1001,7 @@ func Cancel(cur realm, id uint64) (recipientClaimable int64, senderRefund int64)
 	s.Refunded += senderRefund
 	s.CanceledAt = now
 	s.Spec.PausedAt = 0
+	s.ApprovedOperator = ""
 	setStreamStatus(s, StatusCanceled)
 	syncStreamEpochIndex(s)
 
@@ -1187,6 +1188,7 @@ func SplitStream(cur realm, id uint64, newRecipient address, bps int64) (keepID 
 
 	s.Withdrawn += claimable
 	s.SplitOut = unvested
+	s.ApprovedOperator = ""
 	setStreamStatus(s, StatusSplit)
 	syncStreamEpochIndex(s)
 

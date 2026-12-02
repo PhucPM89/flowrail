@@ -4,9 +4,9 @@ import React, { useMemo, useState } from "react";
 import { Users, Send, CheckCircle2, FileSpreadsheet } from "lucide-react";
 import { ONYX_CONFIG, formatAmount } from "@/lib/flowrail";
 
-const SAMPLE_CSV = `g1d9h8vhmjv4347v2lta047h6lta047h6lv2jfvy,45
-g1d9h8vhmjv4347vjlta047h6lta047h6l0wewdp,30
-g1d9h8vhmjv4347v6lta047h6lta047h6lw4854z,25`;
+const SAMPLE_CSV = `g1d9h8vhmjv4347v2lta047h6lta047h6lv2jfvy,0.45
+g1d9h8vhmjv4347vjlta047h6lta047h6l0wewdp,0.30
+g1d9h8vhmjv4347v6lta047h6lta047h6lw4854z,0.25`;
 
 export interface BatchPayrollPayload {
   recipients: string[];
@@ -36,7 +36,7 @@ export function BatchPayrollPanel({ onSubmit }: BatchPayrollPanelProps) {
       if (!trimmed || trimmed.startsWith("#")) continue;
       const [addr, amtStr] = trimmed.split(",").map((s) => s.trim());
       const num = Number(amtStr);
-      const valid = Boolean(addr && addr.startsWith("g1") && Number.isFinite(num) && num > 0);
+      const valid = Boolean(addr && /^g1[a-z0-9]{38}$/.test(addr) && Number.isFinite(num) && num > 0);
       rows.push({
         recipient: addr || "",
         amountRaw: valid ? BigInt(Math.round(num * 1_000_000)) : 0n,

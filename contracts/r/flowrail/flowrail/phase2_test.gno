@@ -35,6 +35,25 @@ func TestSlopeDeltaDailyEmissionAndPaginatedCalendar(cur realm, t *testing.T) {
 		}
 	}
 
+	// HIGH #2 Regression Check: Advance to day+2, withdraw 4 GNOT (days 0..1 consumed from LEFT).
+	// Querying forward from today+2 MUST still show exact 2,000,000/day on days 2, 3, 4 (sum=6M, 0 leaked into past days 0..1)!
+	setTime(t0 + 2*SecondsPerDay)
+	simulateUserSend(recipA, 0)
+	if w := WithdrawMax(cross(cur), id1); w != 4_000_000 {
+		t.Fatalf("expected 4000000 withdrawn at day+2, got %d", w)
+	}
+	futureSched := GetDailyUnlockSchedule(NativeDenom, today+2, 10)
+	if len(futureSched) != 3 {
+		t.Fatalf("expected 3 remaining future days (day+2..4), got %d: %+v", len(futureSched), futureSched)
+	}
+	for i, e := range futureSched {
+		if e.Day != today+2+int64(i) || e.Amount != 2_000_000 {
+			t.Fatalf("future day %d: expected exact 2000000/day, got day=%d amt=%d", i, e.Day, e.Amount)
+		}
+	}
+	// Reset time to t0 for the remaining multi-stream checks below
+	setTime(t0)
+
 	// 2) Create Out-of-Order Tranche stream: Tranche #0 on day+1 (3 GNOT, approval-gated),
 	//    Tranche #1 on day+2 (7 GNOT, auto-unlocked).
 	simulateUserSend(sender, 10_000_000)

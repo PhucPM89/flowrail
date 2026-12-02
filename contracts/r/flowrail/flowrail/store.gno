@@ -113,29 +113,61 @@ func computeStreamEmissionDeltas(s *Stream) (rateDeltas []EpochEntry, discrete [
 			return nil, []EpochEntry{{Day: endDay, Amount: rem}}
 		}
 		days := endDay - startDay
-		dailyRate := rem / days
-		residual := rem - dailyRate*days
-		if dailyRate > 0 {
+		fullDailyRate := s.Spec.Deposit / days
+		fullResidual := s.Spec.Deposit - fullDailyRate*days
+		if fullDailyRate <= 0 {
+			return nil, []EpochEntry{{Day: endDay, Amount: rem}}
+		}
+		// Consume s.Withdrawn strictly from the LEFT (startDay forward) so future daily
+		// emission rates NEVER get thinned or pushed backward onto past days after a withdrawal!
+		consumedDays := s.Withdrawn / fullDailyRate
+		partialConsumed := s.Withdrawn % fullDailyRate
+		remStartDay := startDay + consumedDays
+		if remStartDay >= endDay {
+			return nil, []EpochEntry{{Day: endDay, Amount: rem}}
+		}
+		slopeStart := remStartDay
+		if partialConsumed > 0 {
+			firstDayRem := fullDailyRate - partialConsumed
+			if firstDayRem > rem {
+				firstDayRem = rem
+			}
+			discrete = append(discrete, EpochEntry{Day: remStartDay, Amount: firstDayRem})
+			slopeStart = remStartDay + 1
+		}
+		if slopeStart < endDay {
 			rateDeltas = []EpochEntry{
-				{Day: startDay, Amount: dailyRate},
-				{Day: endDay, Amount: -dailyRate},
+				{Day: slopeStart, Amount: fullDailyRate},
+				{Day: endDay, Amount: -fullDailyRate},
 			}
 		}
-		if residual > 0 {
-			discrete = []EpochEntry{{Day: endDay, Amount: residual}}
+		// Exact conservation residual (accounts for fullResidual or any edge rounding)
+		var indexed int64
+		if slopeStart < endDay {
+			indexed += fullDailyRate * (endDay - slopeStart)
+		}
+		for _, d := range discrete {
+			indexed += d.Amount
+		}
+		if diff := rem - indexed; diff > 0 {
+			discrete = append(discrete, EpochEntry{Day: endDay, Amount: diff})
+		} else if fullResidual > 0 && diff == 0 {
+			// already accounted for
 		}
 		return rateDeltas, discrete
 
 	case flowcurve.CurveCliffLinear:
 		cliffDay := (s.Spec.Cliff + s.Spec.TotalPaused) / SecondsPerDay
 		endDay := (s.Spec.End + s.Spec.TotalPaused) / SecondsPerDay
-		cliffMass := s.Spec.CliffAmount
-		if cliffMass == 0 {
-			// Proportional catch-up at cliff
-			cliffMass = flowcurve.MulDiv(s.Spec.Deposit, s.Spec.Cliff-s.Spec.Start, s.Spec.End-s.Spec.Start)
+		origCliffMass := s.Spec.CliffAmount
+		if origCliffMass == 0 {
+			origCliffMass = flowcurve.MulDiv(s.Spec.Deposit, s.Spec.Cliff-s.Spec.Start, s.Spec.End-s.Spec.Start)
 		}
-		// Subtract withdrawn from cliffMass first, then linear tail
+		origTailMass := s.Spec.Deposit - origCliffMass
+		cliffMass := origCliffMass
+		tailWithdrawn := int64(0)
 		if s.Withdrawn >= cliffMass {
+			tailWithdrawn = s.Withdrawn - cliffMass
 			cliffMass = 0
 		} else {
 			cliffMass -= s.Withdrawn
@@ -143,25 +175,47 @@ func computeStreamEmissionDeltas(s *Stream) (rateDeltas []EpochEntry, discrete [
 		if cliffMass > rem {
 			cliffMass = rem
 		}
-		tailMass := rem - cliffMass
+		tailRem := rem - cliffMass
 		if cliffMass > 0 {
 			discrete = append(discrete, EpochEntry{Day: cliffDay, Amount: cliffMass})
 		}
-		if tailMass > 0 {
+		if tailRem > 0 {
 			if endDay <= cliffDay {
-				discrete = append(discrete, EpochEntry{Day: endDay, Amount: tailMass})
+				discrete = append(discrete, EpochEntry{Day: endDay, Amount: tailRem})
 			} else {
 				days := endDay - cliffDay
-				dailyRate := tailMass / days
-				residual := tailMass - dailyRate*days
-				if dailyRate > 0 {
-					rateDeltas = []EpochEntry{
-						{Day: cliffDay, Amount: dailyRate},
-						{Day: endDay, Amount: -dailyRate},
+				fullDailyRate := origTailMass / days
+				if fullDailyRate <= 0 {
+					discrete = append(discrete, EpochEntry{Day: endDay, Amount: tailRem})
+				} else {
+					consumedDays := tailWithdrawn / fullDailyRate
+					partialConsumed := tailWithdrawn % fullDailyRate
+					remStartDay := cliffDay + consumedDays
+					if remStartDay >= endDay {
+						discrete = append(discrete, EpochEntry{Day: endDay, Amount: tailRem})
+					} else {
+						slopeStart := remStartDay
+						var tailIndexed int64
+						if partialConsumed > 0 {
+							firstRem := fullDailyRate - partialConsumed
+							if firstRem > tailRem {
+								firstRem = tailRem
+							}
+							discrete = append(discrete, EpochEntry{Day: remStartDay, Amount: firstRem})
+							tailIndexed += firstRem
+							slopeStart = remStartDay + 1
+						}
+						if slopeStart < endDay {
+							rateDeltas = []EpochEntry{
+								{Day: slopeStart, Amount: fullDailyRate},
+								{Day: endDay, Amount: -fullDailyRate},
+							}
+							tailIndexed += fullDailyRate * (endDay - slopeStart)
+						}
+						if diff := tailRem - tailIndexed; diff > 0 {
+							discrete = append(discrete, EpochEntry{Day: endDay, Amount: diff})
+						}
 					}
-				}
-				if residual > 0 {
-					discrete = append(discrete, EpochEntry{Day: endDay, Amount: residual})
 				}
 			}
 		}

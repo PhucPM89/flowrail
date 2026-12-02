@@ -42,14 +42,31 @@ type Proposal struct {
 	CreatedAt      int64
 }
 
+// ConfigProposal represents a quorum-gated governance proposal to add/remove a
+// DAO council member or update the quorum threshold (prevents single-signer takeover).
+type ConfigProposal struct {
+	ID         uint64
+	Proposer   address
+	Target     address
+	Add        bool // true = add member, false = remove member (or quorum-only if Target == "")
+	NewQuorum  int  // 0 = unchanged
+	Memo       string
+	Votes      *avl.Tree
+	VoteCount  int
+	Executed   bool
+	CreatedAt  int64
+}
+
 var (
-	daoAddr      address
-	daoPkgPath   string
-	members      = avl.NewTree() // addr -> bool
-	memberCount  int
-	quorum       int = 1
-	proposals    = avl.NewTree() // paddedID -> *Proposal
-	nextPropID   uint64
+	daoAddr         address
+	daoPkgPath      string
+	members         = avl.NewTree() // addr -> bool
+	memberCount     int
+	quorum          int = 1
+	proposals       = avl.NewTree() // paddedID -> *Proposal
+	nextPropID      uint64
+	configProposals = avl.NewTree() // paddedID -> *ConfigProposal
+	nextCfgPropID   uint64
 )
 
 func init(cur realm) {
@@ -77,9 +94,16 @@ func assertMember(addr address) {
 	}
 }
 
-// AddMember adds a new council member and optionally updates quorum.
+// AddMember allows direct council bootstrap ONLY while the DAO is still in its
+// initial single-member setup (memberCount == 1 && quorum == 1).
+// Once multi-member governance is active (quorum > 1 or memberCount > 1), ALL
+// membership and quorum changes MUST pass a quorum-voted ConfigProposal via
+// ProposeMemberChange -> VoteConfigProposal -> ExecuteConfigProposal.
 func AddMember(cur realm, member address, newQuorum int) {
 	assertMember(cur.Previous().Address())
+	if memberCount > 1 || quorum > 1 {
+		panic("flowdao: multi-member DAO requires ProposeMemberChange + quorum vote")
+	}
 	if !member.IsValid() {
 		panic("flowdao: invalid member address")
 	}
@@ -93,6 +117,99 @@ func AddMember(cur realm, member address, newQuorum int) {
 		}
 		quorum = newQuorum
 	}
+}
+
+// ProposeMemberChange submits a quorum-gated governance proposal to add/remove
+// a member and/or update quorum. Automatically casts the proposer's vote.
+func ProposeMemberChange(cur realm, target address, add bool, newQuorum int, memo string) uint64 {
+	proposer := cur.Previous().Address()
+	assertMember(proposer)
+	if target != "" && !target.IsValid() {
+		panic("flowdao: invalid target member address")
+	}
+	if newQuorum < 0 {
+		panic("flowdao: invalid quorum")
+	}
+	nextCfgPropID++
+	cp := &ConfigProposal{
+		ID:        nextCfgPropID,
+		Proposer:  proposer,
+		Target:    target,
+		Add:       add,
+		NewQuorum: newQuorum,
+		Memo:      strings.TrimSpace(memo),
+		Votes:     avl.NewTree(),
+		VoteCount: 1,
+		CreatedAt: time.Now().Unix(),
+	}
+	cp.Votes.Set(proposer.String(), true)
+	configProposals.Set(padID(cp.ID), cp)
+	chain.Emit("ConfigProposalCreated", "id", strconv.FormatUint(cp.ID, 10), "target", target.String(), "new_quorum", strconv.Itoa(newQuorum))
+	return cp.ID
+}
+
+// VoteConfigProposal records a DAO member's vote on a membership/quorum config proposal.
+func VoteConfigProposal(cur realm, id uint64) int {
+	voter := cur.Previous().Address()
+	assertMember(voter)
+	v := configProposals.Get(padID(id))
+	if v == nil {
+		panic("flowdao: config proposal not found")
+	}
+	cp := v.(*ConfigProposal)
+	if cp.Executed {
+		panic("flowdao: config proposal already executed")
+	}
+	if cp.Votes.Get(voter.String()) != nil {
+		panic("flowdao: already voted on config proposal")
+	}
+	cp.Votes.Set(voter.String(), true)
+	cp.VoteCount++
+	return cp.VoteCount
+}
+
+// ExecuteConfigProposal applies a quorum-approved membership/quorum change.
+func ExecuteConfigProposal(cur realm, id uint64) {
+	assertMember(cur.Previous().Address())
+	v := configProposals.Get(padID(id))
+	if v == nil {
+		panic("flowdao: config proposal not found")
+	}
+	cp := v.(*ConfigProposal)
+	if cp.Executed {
+		panic("flowdao: config proposal already executed")
+	}
+	if cp.VoteCount < quorum {
+		panic("flowdao: config proposal quorum not reached")
+	}
+	cp.Executed = true
+
+	if cp.Target != "" {
+		if cp.Add {
+			if members.Get(cp.Target.String()) == nil {
+				members.Set(cp.Target.String(), true)
+				memberCount++
+			}
+		} else {
+			if members.Get(cp.Target.String()) != nil {
+				if memberCount <= 1 {
+					panic("flowdao: cannot remove final DAO member")
+				}
+				members.Remove(cp.Target.String())
+				memberCount--
+			}
+		}
+	}
+	if cp.NewQuorum > 0 {
+		if cp.NewQuorum > memberCount {
+			panic("flowdao: quorum exceeds member count")
+		}
+		quorum = cp.NewQuorum
+	}
+	if quorum > memberCount {
+		quorum = memberCount
+	}
+	chain.Emit("ConfigProposalExecuted", "id", strconv.FormatUint(cp.ID, 10), "members", strconv.Itoa(memberCount), "quorum", strconv.Itoa(quorum))
 }
 
 // FundTreasury accepts native ugnot contributions into the DAO treasury.
