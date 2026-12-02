@@ -22,11 +22,13 @@ import (
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/ufmt/v0"
 	"gno.land/r/flowrail/flowrail"
+	"gno.land/r/nt/grc20reg/v0"
 )
 
 type Proposal struct {
 	ID             uint64
 	Proposer       address
+	AssetKey       string // "ugnot" or canonical grc20reg key
 	Recipient      address
 	Amount         int64
 	DurationSec    int64
@@ -111,7 +113,21 @@ func TreasuryBalance() int64 {
 	return banker.NewReadonlyBanker().GetCoin(daoAddr, "ugnot")
 }
 
-// ProposeStream submits a governance proposal to fund a contributor stream on Flowrail.
+// TreasuryGRC20Balance returns the live GRC20 token balance held by this DAO realm.
+func TreasuryGRC20Balance(assetKey string) int64 {
+	tok := grc20reg.Get(strings.TrimSpace(assetKey))
+	if tok == nil {
+		return 0
+	}
+	return tok.BalanceOf(daoAddr)
+}
+
+// TreasuryAddress returns this DAO realm's custody address for funding with ugnot or GRC20 tokens.
+func TreasuryAddress() address {
+	return daoAddr
+}
+
+// ProposeStream submits a governance proposal to fund a native ugnot contributor stream on Flowrail.
 // Automatically casts the proposer's vote.
 func ProposeStream(
 	cur realm,
@@ -121,7 +137,36 @@ func ProposeStream(
 	cancelWindowSec int64,
 	memo string,
 ) uint64 {
-	proposer := cur.Previous().Address()
+	return proposeInternal(cur.Previous().Address(), "ugnot", recipient, amount, durationSec, cancelable, cancelWindowSec, memo)
+}
+
+// ProposeGRC20Stream submits a governance proposal to fund a GRC20 stablecoin/token
+// contributor stream on Flowrail from this DAO's multi-asset treasury.
+func ProposeGRC20Stream(
+	cur realm,
+	assetKey string,
+	recipient address,
+	amount, durationSec int64,
+	cancelable bool,
+	cancelWindowSec int64,
+	memo string,
+) uint64 {
+	key := strings.TrimSpace(assetKey)
+	if key == "" || key == "ugnot" || grc20reg.Get(key) == nil {
+		panic("flowdao: unregistered GRC20 asset")
+	}
+	return proposeInternal(cur.Previous().Address(), key, recipient, amount, durationSec, cancelable, cancelWindowSec, memo)
+}
+
+func proposeInternal(
+	proposer address,
+	assetKey string,
+	recipient address,
+	amount, durationSec int64,
+	cancelable bool,
+	cancelWindowSec int64,
+	memo string,
+) uint64 {
 	assertMember(proposer)
 	if !recipient.IsValid() {
 		panic("flowdao: invalid recipient")
@@ -144,6 +189,7 @@ func ProposeStream(
 	p := &Proposal{
 		ID:           nextPropID,
 		Proposer:     proposer,
+		AssetKey:     assetKey,
 		Recipient:    recipient,
 		Amount:       amount,
 		DurationSec:  durationSec,
@@ -157,7 +203,7 @@ func ProposeStream(
 	p.Votes.Set(proposer.String(), true)
 	proposals.Set(padID(p.ID), p)
 
-	chain.Emit("ProposalCreated", "id", strconv.FormatUint(p.ID, 10), "recipient", recipient.String(), "amount", strconv.FormatInt(amount, 10))
+	chain.Emit("ProposalCreated", "id", strconv.FormatUint(p.ID, 10), "asset", assetKey, "recipient", recipient.String(), "amount", strconv.FormatInt(amount, 10))
 	return p.ID
 }
 
@@ -181,8 +227,9 @@ func Vote(cur realm, id uint64) int {
 	return p.VoteCount
 }
 
-// ExecuteProposal executes a quorum-approved proposal by minting a transient
-// canonical Banker and calling `flowrail.CreateLinearFromRealm(cross(cur), ...)`!
+// ExecuteProposal executes a quorum-approved proposal on Flowrail:
+//   - Native ugnot: mints a transient canonical Banker and calls `flowrail.CreateLinearFromRealm`
+//   - GRC20 token: approves `flowrail.RealmAddress()` via RealmTeller and calls `flowrail.CreateLinearGRC20FromRealm`
 func ExecuteProposal(cur realm, id uint64) uint64 {
 	assertMember(cur.Previous().Address())
 	v := proposals.Get(padID(id))
@@ -196,8 +243,16 @@ func ExecuteProposal(cur realm, id uint64) uint64 {
 	if p.VoteCount < quorum {
 		panic("flowdao: quorum not reached")
 	}
-	if TreasuryBalance() < p.Amount {
-		panic("flowdao: insufficient DAO treasury balance")
+
+	isNative := p.AssetKey == "" || p.AssetKey == "ugnot"
+	if isNative {
+		if TreasuryBalance() < p.Amount {
+			panic("flowdao: insufficient DAO treasury balance")
+		}
+	} else {
+		if TreasuryGRC20Balance(p.AssetKey) < p.Amount {
+			panic("flowdao: insufficient DAO GRC20 treasury balance")
+		}
 	}
 
 	now := time.Now().Unix()
@@ -208,27 +263,53 @@ func ExecuteProposal(cur realm, id uint64) uint64 {
 
 	// Mark executed BEFORE cross-realm call (CEI).
 	p.Executed = true
+	memo := "[FlowDAO #" + strconv.FormatUint(p.ID, 10) + "] " + p.Memo
 
-	// Mint transient canonical RealmSend banker and stream directly into Flowrail!
-	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
-	streamID := flowrail.CreateLinearFromRealm(
-		cross(cur),
-		b,
-		p.Recipient,
-		p.Amount,
-		now,
-		now+p.DurationSec,
-		p.Cancelable,
-		deadline,
-		true,
-		true,
-		"[FlowDAO #" + strconv.FormatUint(p.ID, 10) + "] " + p.Memo,
-	)
+	var streamID uint64
+	if isNative {
+		// Mint transient canonical RealmSend banker and stream directly into Flowrail!
+		b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+		streamID = flowrail.CreateLinearFromRealm(
+			cross(cur),
+			b,
+			p.Recipient,
+			p.Amount,
+			now,
+			now+p.DurationSec,
+			p.Cancelable,
+			deadline,
+			true,
+			true,
+			memo,
+		)
+	} else {
+		tok := grc20reg.Get(p.AssetKey)
+		if tok == nil {
+			panic("flowdao: unregistered GRC20 asset")
+		}
+		if err := tok.RealmTeller(0, cur).Approve(0, cur, flowrail.RealmAddress(), p.Amount); err != nil {
+			panic("flowdao: GRC20 approve failed: " + err.Error())
+		}
+		streamID = flowrail.CreateLinearGRC20FromRealm(
+			cross(cur),
+			p.AssetKey,
+			p.Recipient,
+			p.Amount,
+			now,
+			now+p.DurationSec,
+			p.Cancelable,
+			deadline,
+			true,
+			true,
+			memo,
+		)
+	}
 	p.FlowrailStream = streamID
 
 	chain.Emit(
 		"ProposalExecuted",
 		"proposal_id", strconv.FormatUint(p.ID, 10),
+		"asset", p.AssetKey,
 		"flowrail_stream_id", strconv.FormatUint(streamID, 10),
 	)
 	return streamID
@@ -255,9 +336,17 @@ func Render(_ string) string {
 	b.WriteString("Demonstrates real Gno `v1.8.0` multi-realm composability: votes on contributor grants and opens native `ugnot` streams directly on **Flowrail** using `banker.IsCanonical` capability delegation.\n\n")
 
 	fundURL := txlink.NewLink("FundTreasury").SetSend("5000000ugnot").URL()
+	propURL := txlink.NewLink("ProposeStream").
+		AddArgs("recipient", "g1...").
+		AddArgs("amount", "1000000").
+		AddArgs("durationSec", "604800").
+		AddArgs("cancelable", "true").
+		AddArgs("cancelWindowSec", "259200").
+		AddArgs("memo", "Contributor Grant").
+		URL()
 	b.WriteString(ufmt.Sprintf(
-		"**DAO Treasury Address:** `%s` | **Live Treasury Balance:** `%d ugnot` | **Members:** `%d` | **Quorum:** `%d` | [Fund Treasury (+5 GNOT)](%s)\n\n",
-		daoAddr.String(), TreasuryBalance(), memberCount, quorum, fundURL,
+		"**DAO Treasury Address:** `%s` | **Live Treasury Balance:** `%d ugnot` | **Members:** `%d` | **Quorum:** `%d` | [Fund Treasury (+5 GNOT)](%s) | [+ Propose Stream](%s)\n\n",
+		daoAddr.String(), TreasuryBalance(), memberCount, quorum, fundURL, propURL,
 	))
 
 	b.WriteString("## Governance Stream Proposals\n\n")
@@ -267,16 +356,28 @@ func Render(_ string) string {
 	}
 
 	tbl := mdtable.Table{
-		Headers: []string{"ID", "Memo", "Recipient", "Amount (ugnot)", "Votes", "Status", "Flowrail Stream"},
+		Headers: []string{"ID", "Memo", "Asset", "Recipient", "Amount", "Votes", "Status", "Flowrail Stream"},
 	}
 	proposals.ReverseIterate("", "", func(_ string, val any) bool {
 		p := val.(*Proposal)
 		idStr := strconv.FormatUint(p.ID, 10)
+		assetLabel := "GNOT"
+		if p.AssetKey != "" && p.AssetKey != "ugnot" {
+			if tok := grc20reg.Get(p.AssetKey); tok != nil {
+				assetLabel = tok.GetSymbol()
+			} else {
+				assetLabel = p.AssetKey
+			}
+		}
 		status := "Voting"
 		streamLink := "-"
 		if p.Executed {
 			status = "Executed"
-			streamLink = ufmt.Sprintf("Stream #%d", p.FlowrailStream)
+			streamLink = ufmt.Sprintf("[Stream #%d](/r/%s:stream/%d)", p.FlowrailStream, strings.TrimPrefix(daoPkgPath, "gno.land/r/"), p.FlowrailStream)
+			if strings.HasSuffix(daoPkgPath, "/flowdao") {
+				base := strings.TrimSuffix(strings.TrimPrefix(daoPkgPath, "gno.land"), "/flowdao")
+				streamLink = ufmt.Sprintf("[Stream #%d](%s/flowrail:stream/%d)", p.FlowrailStream, base, p.FlowrailStream)
+			}
 		} else if p.VoteCount >= quorum {
 			execURL := txlink.NewLink("ExecuteProposal").AddArgs("id", idStr).URL()
 			status = ufmt.Sprintf("[Execute Now](%s)", execURL)
@@ -284,6 +385,7 @@ func Render(_ string) string {
 		tbl.Append([]string{
 			"#" + idStr,
 			p.Memo,
+			assetLabel,
 			p.Recipient.String()[:12] + "...",
 			strconv.FormatInt(p.Amount, 10),
 			ufmt.Sprintf("%d/%d", p.VoteCount, quorum),

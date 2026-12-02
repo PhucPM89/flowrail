@@ -8,6 +8,7 @@ import (
 
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/r/flowrail/flowrail"
+	"gno.land/r/flowrail/flowusd"
 )
 
 func TestCrossRealmDAOStreamingLifecycle(cur realm, t *testing.T) {
@@ -74,5 +75,52 @@ func TestCrossRealmDAOStreamingLifecycle(cur realm, t *testing.T) {
 	rendered := Render("")
 	if !strings.Contains(rendered, "FlowDAO") || !strings.Contains(rendered, "Executed") {
 		t.Fatalf("unexpected DAO render:\n%s", rendered)
+	}
+}
+
+func TestCrossRealmGRC20DAOStreaming(cur realm, t *testing.T) {
+	founder := testutils.TestAddress("dao_grc20_founder")
+	contrib := testutils.TestAddress("dao_grc20_contrib")
+
+	members.Set(founder.String(), true)
+	memberCount = 1
+	quorum = 1
+
+	t0 := int64(800_000)
+	setUser := func(caller address, ts int64) {
+		ctx := testing.GetContext()
+		ctx.Time = time.Unix(ts, 0)
+		ctx.OriginCaller = caller
+		ctx.CurrentRealm = testing.NewUserRealm(caller)
+		ctx.OriginSend = nil
+		testing.SetContext(ctx)
+	}
+
+	// 1. Founder mints 5,000 FUSD and funds the FlowDAO multi-asset treasury
+	setUser(founder, t0)
+	flowusd.Faucet(cross(cur), 5_000_000_000)
+	flowusd.Transfer(cross(cur), TreasuryAddress(), 5_000_000_000)
+
+	fusdKey := "gno.land/r/flowrail/flowusd.FUSD"
+	if bal := TreasuryGRC20Balance(fusdKey); bal < 5_000_000_000 {
+		t.Fatalf("expected DAO FUSD balance >= 5000000000, got %d", bal)
+	}
+
+	// 2. Propose & Execute a 3,000 FUSD cross-realm contributor stream!
+	pid := ProposeGRC20Stream(cross(cur), fusdKey, contrib, 3_000_000_000, 1000, true, 500, "DAO Stablecoin Payroll")
+	streamID := ExecuteProposal(cross(cur), pid)
+	st := flowrail.GetStream(streamID)
+	if st.Sender != daoAddr || st.Recipient != contrib || st.Symbol != "FUSD" || st.Spec.Deposit != 3_000_000_000 {
+		t.Fatalf("unexpected GRC20 DAO stream: %+v", st)
+	}
+
+	// 3. Advance 500s -> contributor withdraws 1,500 FUSD directly from Flowrail
+	setUser(contrib, t0+500)
+	got := flowrail.WithdrawMax(cross(cur), streamID)
+	if got != 1_500_000_000 {
+		t.Fatalf("expected 1500000000 FUSD withdrawn, got %d", got)
+	}
+	if ok, msg := flowrail.VerifyAccounting(fusdKey); !ok {
+		t.Fatalf("FUSD accounting failed: %s", msg)
 	}
 }

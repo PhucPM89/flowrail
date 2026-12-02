@@ -400,7 +400,7 @@ export function estimateTxGasAndDeposits(messages: GnoCallMessage[]): {
       fn === "Resume" ||
       fn === "SetCancelDeadline" ||
       fn === "ApproveMilestone" ||
-      fn === "TransferRecipient" ||
+      fn === "TransferStream" ||
       fn === "TopUp" ||
       fn === "ProposeStream" ||
       fn === "Vote"

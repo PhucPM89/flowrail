@@ -9,12 +9,25 @@ import (
 )
 
 const (
-	NativeDenom   = "ugnot"
-	MaxBatch      = 50
-	MaxMemoLen    = 160
-	MaxSplitDepth = uint8(3)
-	BpsScale      = int64(10_000)
+	NativeDenom         = "ugnot"
+	MaxBatch            = 50
+	MaxMemoLen          = 160
+	MaxSplitDepth       = uint8(3)
+	MaxCommitteeMembers = 15
+	BpsScale            = int64(10_000)
+	SecondsPerDay       = int64(86400)
 )
+
+// EpochEntry records an asset's scheduled unlock mass for a specific UTC day (ts / 86400).
+type EpochEntry struct {
+	Day    int64
+	Amount int64
+}
+
+// TrancheVotes records committee members who have approved a specific tranche.
+type TrancheVotes struct {
+	Voters []address
+}
 
 // Status represents the lifecycle state of a payment stream.
 type Status uint8
@@ -65,9 +78,13 @@ type Stream struct {
 	CancelDeadline int64 // 0 = anytime while cancelable; >0 = sender can cancel only while now <= CancelDeadline
 	Pausable       bool
 	Transferable   bool
-	CreatedAt      int64
-	CanceledAt     int64
-	Memo           string
+	CreatedAt          int64
+	CanceledAt         int64
+	Memo               string
+	CommitteeMembers   []address      // optional M-of-N milestone committee (empty = single-sender mode)
+	CommitteeThreshold int            // required unique committee votes per gated tranche
+	TrancheApprovals   []TrancheVotes // per-tranche voter list when CommitteeMembers is set
+	EpochEntries       []EpochEntry   // recorded O(1) daily epoch index contributions
 }
 
 // AssetAudit tracks exact global conservation-of-funds per asset in O(1).
@@ -161,6 +178,23 @@ func (s *Stream) Clone() *Stream {
 		cp.Spec.Tranches = make([]flowcurve.Tranche, len(s.Spec.Tranches))
 		copy(cp.Spec.Tranches, s.Spec.Tranches)
 	}
+	if len(s.CommitteeMembers) > 0 {
+		cp.CommitteeMembers = make([]address, len(s.CommitteeMembers))
+		copy(cp.CommitteeMembers, s.CommitteeMembers)
+	}
+	if len(s.TrancheApprovals) > 0 {
+		cp.TrancheApprovals = make([]TrancheVotes, len(s.TrancheApprovals))
+		for i, tv := range s.TrancheApprovals {
+			if len(tv.Voters) > 0 {
+				cp.TrancheApprovals[i].Voters = make([]address, len(tv.Voters))
+				copy(cp.TrancheApprovals[i].Voters, tv.Voters)
+			}
+		}
+	}
+	if len(s.EpochEntries) > 0 {
+		cp.EpochEntries = make([]EpochEntry, len(s.EpochEntries))
+		copy(cp.EpochEntries, s.EpochEntries)
+	}
 	return &cp
 }
 
@@ -197,12 +231,26 @@ func (s *Stream) ToJSON(now int64) string {
 		if i > 0 {
 			tb.WriteByte(',')
 		}
+		votes := 0
+		if i < len(s.TrancheApprovals) {
+			votes = len(s.TrancheApprovals[i].Voters)
+		}
 		tb.WriteString(ufmt.Sprintf(
-			`{"index":%d,"unlockAt":%d,"amount":"%d","requireApproval":%t,"approved":%t}`,
-			i, tr.UnlockAt, tr.Amount, tr.RequireApproval, tr.Approved,
+			`{"index":%d,"unlockAt":%d,"amount":"%d","requireApproval":%t,"approved":%t,"approvalVotes":%d}`,
+			i, tr.UnlockAt, tr.Amount, tr.RequireApproval, tr.Approved, votes,
 		))
 	}
 	tb.WriteByte(']')
+
+	var cb strings.Builder
+	cb.WriteByte('[')
+	for i, m := range s.CommitteeMembers {
+		if i > 0 {
+			cb.WriteByte(',')
+		}
+		cb.WriteString(`"` + m.String() + `"`)
+	}
+	cb.WriteByte(']')
 
 	return ufmt.Sprintf(
 		`{"id":%d,"parentId":%d,"splitDepth":%d,"sender":"%s","recipient":"%s","assetKey":"%s","symbol":"%s","decimals":%d,`+
@@ -211,7 +259,7 @@ func (s *Stream) ToJSON(now int64) string {
 			`"start":%d,"end":%d,"effectiveEnd":%d,"cliff":%d,"cliffAmount":"%d","power":%d,`+
 			`"pausedAt":%d,"totalPaused":%d,"status":%d,"statusName":"%s",`+
 			`"cancelable":%t,"cancelDeadline":%d,"pausable":%t,"transferable":%t,"createdAt":%d,"canceledAt":%d,`+
-			`"memo":"%s","tranches":%s,"chainNow":%d}`,
+			`"committeeThreshold":%d,"committeeMembers":%s,"memo":"%s","tranches":%s,"chainNow":%d}`,
 		s.ID, s.ParentID, s.SplitDepth, s.Sender.String(), s.Recipient.String(),
 		escapeJSON(s.AssetKey), escapeJSON(s.Symbol), s.Decimals,
 		uint8(s.Spec.Kind), s.Spec.Kind.String(),
@@ -222,7 +270,7 @@ func (s *Stream) ToJSON(now int64) string {
 		s.Spec.Cliff, s.Spec.CliffAmount, s.Spec.Power,
 		s.Spec.PausedAt, s.Spec.TotalPaused, uint8(s.Status), s.Status.String(),
 		s.Cancelable, s.CancelDeadline, s.Pausable, s.Transferable, s.CreatedAt, s.CanceledAt,
-		escapeJSON(s.Memo), tb.String(), now,
+		s.CommitteeThreshold, cb.String(), escapeJSON(s.Memo), tb.String(), now,
 	)
 }
 

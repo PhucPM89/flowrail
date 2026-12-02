@@ -17,6 +17,7 @@ func resetState() {
 	senderIndex = avl.NewTree()
 	recipientIndex = avl.NewTree()
 	assetStreamIndex = avl.NewTree()
+	epochUnlockIndex = avl.NewTree()
 	assetAudits = avl.NewTree()
 	statusCounts = [5]uint64{}
 	nextStreamID = 0

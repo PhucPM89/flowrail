@@ -323,7 +323,7 @@ export function buildTransferRecipientMsg(
       caller,
       send: "",
       pkg_path: pkgPath,
-      func: "TransferRecipient",
+      func: "TransferStream",
       args: [String(streamId), newRecipient],
     },
   };
@@ -428,6 +428,133 @@ export function buildDAOCancelStreamMsg(
   };
 }
 
+export function buildSetMilestoneCommitteeMsg(
+  caller: string,
+  pkgPath: string,
+  streamId: number,
+  members: string[],
+  threshold: number
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: "",
+      pkg_path: pkgPath,
+      func: "SetMilestoneCommittee",
+      args: [String(streamId), members.join(","), String(threshold)],
+    },
+  };
+}
+
+export function buildDAOProposeGRC20StreamMsg(params: {
+  caller: string;
+  daoPkgPath: string;
+  assetKey: string;
+  recipient: string;
+  amount: string;
+  durationSec: number;
+  cancelable: boolean;
+  cancelWindowSec: number;
+  memo: string;
+}): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller: params.caller,
+      send: "",
+      pkg_path: params.daoPkgPath,
+      func: "ProposeGRC20Stream",
+      args: [
+        params.assetKey,
+        params.recipient,
+        params.amount,
+        String(params.durationSec),
+        String(params.cancelable),
+        String(params.cancelWindowSec),
+        params.memo,
+      ],
+    },
+  };
+}
+
+// ---- GRC721 Stream Receipt Vault (flowreceipt) Tx Builders ----
+
+export function buildReceiptWrapBundleMsgs(params: {
+  caller: string;
+  flowrailPkgPath: string;
+  receiptPkgPath: string;
+  receiptVaultAddr: string;
+  streamId: number;
+}): GnoCallMessage[] {
+  return [
+    {
+      type: "/vm.m_call",
+      value: {
+        caller: params.caller,
+        send: "",
+        pkg_path: params.receiptPkgPath,
+        func: "RegisterWrapIntent",
+        args: [String(params.streamId)],
+      },
+    },
+    {
+      type: "/vm.m_call",
+      value: {
+        caller: params.caller,
+        send: "",
+        pkg_path: params.flowrailPkgPath,
+        func: "TransferStream",
+        args: [String(params.streamId), params.receiptVaultAddr],
+      },
+    },
+    {
+      type: "/vm.m_call",
+      value: {
+        caller: params.caller,
+        send: "",
+        pkg_path: params.receiptPkgPath,
+        func: "FinalizeWrap",
+        args: [String(params.streamId)],
+      },
+    },
+  ];
+}
+
+export function buildReceiptClaimToOwnerMsg(
+  caller: string,
+  receiptPkgPath: string,
+  streamId: number
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: "",
+      pkg_path: receiptPkgPath,
+      func: "ClaimToOwner",
+      args: [String(streamId)],
+    },
+  };
+}
+
+export function buildReceiptUnwrapMsg(
+  caller: string,
+  receiptPkgPath: string,
+  streamId: number
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: "",
+      pkg_path: receiptPkgPath,
+      func: "UnwrapStream",
+      args: [String(streamId)],
+    },
+  };
+}
+
 /**
  * Dynamically computes per-message storage deposit ceilings (`max_deposit`),
  * `gasWanted`, and realistic `onyx-1` `gasFee` (block gas price: 1 ugnot / 1,000 gas,
@@ -472,7 +599,7 @@ export function estimateTxGasAndDeposits(messages: GnoCallMessage[]): {
       fn === "Resume" ||
       fn === "SetCancelDeadline" ||
       fn === "ApproveMilestone" ||
-      fn === "TransferRecipient" ||
+      fn === "TransferStream" ||
       fn === "ProposeStream" ||
       fn === "Vote"
     ) {

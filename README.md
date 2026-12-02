@@ -6,7 +6,7 @@
 
 [![Testnet](https://img.shields.io/badge/Testnet-onyx--1%20%7C%20v1.8.0-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2)
 [![CI](https://img.shields.io/github/actions/workflow/status/PhucPM89/flowrail/ci.yml?branch=main&style=for-the-badge&label=CI%20%26%20Live%20Audit)](https://github.com/PhucPM89/flowrail/actions/workflows/ci.yml)
-[![VM Tests](https://img.shields.io/badge/GnoVM%20%2B%20SDK-28%2F28%20PASS-0ea5e9?style=for-the-badge)](#verification--real-internet-e2e-audit)
+[![VM Tests](https://img.shields.io/badge/GnoVM%20%2B%20SDK-33%2F33%20PASS-0ea5e9?style=for-the-badge)](#verification--real-internet-e2e-audit)
 [![Live Solvency](https://img.shields.io/badge/O(1)%20Solvency-VERIFIED%20PASS-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:audit)
 [![Cross-Realm DAO](https://img.shields.io/badge/FlowDAO-LIVE%20ON--CHAIN-8b5cf6?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate?style=for-the-badge)](#license)
@@ -21,12 +21,13 @@
 
 ## Overview
 
-**Flowrail** is a mainnet-grade, composable financial primitive built for the **Gnome Tavern Hackathon** on Gno.land (`onyx-1`). Rather than shipping a monolithic demo realm, Flowrail is architected as **four modular on-chain components** engineered natively around Gno `v1.8.0`'s capability security model (`cur realm`, `banker.IsCanonical`, `grc20reg`, and `RealmTeller`):
+**Flowrail** is a composable financial primitive built natively around Gno `v1.8.0`'s capability security model (`cur realm`, `banker.IsCanonical`, `grc20reg`, `RealmTeller`, and `p/nt/grc721/v0`). It is architected as **five modular on-chain components**:
 
 1. **`p/.../flowcurve`** — Reusable, deterministic, 128-bit integer curve mathematics (`Linear`, `Cliff+Linear`, `Milestone Tranche`, `Convex Exponential t²/t³/t⁴`, pause/resume effective time, and deterministic ASCII chart rendering) with zero floating-point operations.
-2. **`r/.../flowrail/v2`** — `O(1)`-scaling multi-asset streaming custody protocol (`ugnot` + any canonical `grc20reg` GRC20) with **Cross-Realm Canonical Banker Deposits** (`CreateLinearFromRealm` / `CreateCliffFromRealm`), **Pull-Safe `Cancel`**, monotonic **`CancelDeadline`**, permissionless **`WithdrawFor` cranking**, composable **`SplitStream`** (`MaxSplitDepth=3`), atomic **`BatchCreateLinear`** DAO payroll, and an on-chain **Proof-of-Lock Forward Unlock Calendar** (`:lock/{asset}`).
-3. **`r/.../flowdao`** — A real, live **on-chain DAO Governance & Treasury realm** that imports both `flowcurve` and `flowrail/v2`, holds its own `ugnot` treasury, votes on contributor streaming proposals, and executes them via transient `banker.NewBanker(banker.BankerTypeRealmSend, cur)` → `flowrail/v2.CreateLinearFromRealm`.
-4. **`r/.../flowusd`** — A `grc20reg`-registered testnet stablecoin (`FUSD`, 6 decimals) with an open faucet so judges and users can test multi-asset GRC20 streams immediately.
+2. **`r/.../flowrail`** — `O(1)`-scaling multi-asset streaming custody protocol (`ugnot` + any canonical `grc20reg` GRC20) featuring **Cross-Realm Canonical Banker Deposits** (`CreateLinearFromRealm` / `CreateCliffFromRealm` / `CreateLinearGRC20FromRealm`), **Pull-Safe `Cancel`**, monotonic **`CancelDeadline`**, permissionless **`WithdrawFor` cranking**, **M-of-N Milestone Approval Committees** (`SetMilestoneCommittee`), composable **`SplitStream`** (`MaxSplitDepth=3`), atomic **`BatchCreateLinear`** DAO payroll, **`O(days)` Daily Epoch Unlock Index** (`GetDailyUnlockScheduleJSON`), and cursor-paginated **Proof-of-Lock Unlock Calendars** (`GetUnlockCalendarPageJSON` & `:lock/{asset}`).
+3. **`r/.../flowdao`** — Live **multi-asset on-chain DAO Governance & Treasury realm** (`ugnot` + GRC20 stablecoins) that imports `flowcurve` + `flowrail`, votes on contributor grants, and executes streams via transient `banker.NewBanker(banker.BankerTypeRealmSend, cur)` or `grc20.RealmTeller.Approve`.
+4. **`r/.../flowreceipt`** — Canonical **`p/nt/grc721/v0` Stream Receipt NFT Vault (`$FLOWREC`)** that wraps transferable Flowrail streams (with anti-frontrun `RegisterWrapIntent` → `TransferStream` → `FinalizeWrap`), grades irrevocable streams as `AAA IRREVOCABLE` DeFi collateral, routes yield via permissionless `ClaimToOwner` to whoever currently holds the NFT, and supports `UnwrapStream`.
+5. **`r/.../flowusd`** — A `grc20reg`-registered testnet stablecoin (`FUSD`, 6 decimals) with an open faucet so users can test multi-asset GRC20 streams immediately.
 
 ---
 
@@ -110,24 +111,27 @@ flowchart LR
 
 Flowrail V2 has been verified both locally on **GnoVM `v1.8.0`** and directly against the live **`onyx-1`** network over HTTPS:
 
-### 1. Local GnoVM Unit, Scaling, Cross-Realm & Invariant Suite (`19/19 PASS`)
+### 1. Local GnoVM Unit, Scaling, Cross-Realm, Committee & GRC721 Suite (`23/23 PASS`)
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/test-gno.ps1
 ```
 - `p/flowrail/flowcurve`: **8/8 PASS** (128-bit overflow safety, all 4 curves, monotonicity, pause/resume continuity, ASCII renderer)
 - `r/flowrail/flowusd`: **1/1 PASS** (GRC20 faucet, `grc20reg` registration, transfer)
-- `r/flowrail/flowrail`: **9/9 PASS**, including:
+- `r/flowrail/flowrail`: **11/11 PASS**, including:
   - `TestAuditAdversarialEdgeCases`: pre-cliff proportional split preservation, `MaxSplitDepth=3` enforcement, rejection of accidental native coins on GRC20 calls
   - `TestCancelDeadlineWithdrawForAndUnlockCalendar`: monotonic `SetCancelDeadline`, Pull-Safe `Cancel` + post-cancel pull withdrawal, permissionless `WithdrawFor`, exact `GetUnlockCalendar` conservation
+  - `TestO1EpochUnlockIndexAndPaginatedCalendar`: `O(days)` daily epoch unlock buckets conserved across Create, TopUp, Withdraw, Split, and Cancel + exact cursor-paginated `GetUnlockCalendarPage`
+  - `TestMOfNMilestoneCommitteeApproval`: `2-of-3` milestone approval committee rejecting outsiders & duplicate votes and unlocking upon quorum
   - `TestO1ScalingAt200Streams`: proves `O(1)` `GetStatsJSON`, `O(1)` `VerifyAccounting`, and paginated `AuditStreamSum` conservation across 200 live streams
   - `TestConservationOfFundsInvariant`: prime-amount multi-actor stress test across all curves, nested 2-level splits, batch excess refund, pause/resume, top-up, pull-safe cancel, and full drain down to strictly `0` locked dust
-- `r/flowrail/flowdao`: **1/1 PASS** (`TestCrossRealmDAOStreamingLifecycle`: real cross-realm governance vote → canonical banker handoff → `flowrail.CreateLinearFromRealm` → live recipient withdrawal → pull-safe `CancelDAOStream`).
+- `r/flowrail/flowdao`: **2/2 PASS** (`TestCrossRealmDAOStreamingLifecycle` + `TestCrossRealmGRC20DAOStreaming` — native `ugnot` canonical banker & GRC20 `FUSD` cross-realm DAO streaming)
+- `r/flowrail/flowreceipt`: **1/1 PASS** (`TestGRC721StreamReceiptLifecycle` — anti-frontrun GRC721 Receipt NFT wrap, `AAA IRREVOCABLE` collateral grading, NFT transfer, permissionless `ClaimToOwner`, and `UnwrapStream`).
 
-### 2. `@flowrail/sdk` Unit & Property Suite (`9/9 PASS`)
+### 2. `@flowrail/sdk` Unit & Property Suite (`10/10 PASS`)
 ```bash
 cd sdk && npm test
 ```
-Verifies 128-bit BigInt overflow safety, 250 randomized monotonic linear schedules, Cliff+Linear (proportional & custom lump-sum), Exponential (`t²/t³/t⁴`), Milestone Tranche approval gates, Pause/Resume freeze continuity, Pull-Safe Cancel, and dynamic gas/storage-deposit estimation.
+Verifies 128-bit BigInt overflow safety, 250 randomized monotonic linear schedules, Cliff+Linear (proportional & custom lump-sum), Exponential (`t²/t³/t⁴`), Milestone Tranche approval gates, Pause/Resume freeze continuity, Pull-Safe Cancel, dynamic gas/storage-deposit estimation, M-of-N committee, multi-asset GRC20 DAO, and atomic 3-msg GRC721 receipt wrap bundles.
 
 ### 3. Live Internet Audit Against `onyx-1` (`0 Discrepancies`)
 Run this script at any time to audit live `flowrail/v2` and `flowdao` over HTTPS directly from `rpc.onyx.testnets.gno.land`:
@@ -150,12 +154,14 @@ See [SECURITY.md](SECURITY.md) for the complete threat model and Gno `v1.8.0` ca
 
 ```text
 ├── contracts/
-│   ├── p/flowrail/flowcurve/  # Pure composable curve math (128-bit MulDiv, 4 curves, ASCII charts)
-│   ├── r/flowrail/flowusd/    # FlowUSD (GRC20) registered in r/nt/grc20reg/v0 with open faucet
-│   ├── r/flowrail/flowrail/   # Core V2 realm (O(1) stats, banker.IsCanonical, Pull-Safe Cancel, Unlock Calendar)
-│   └── r/flowrail/flowdao/    # Live cross-realm DAO Governance & Treasury consumer importing flowcurve + flowrail
-├── sdk/                       # @flowrail/sdk — zero-dependency Onyx RPC client, BigInt curves, Adena tx builders
-├── web/                       # Next.js 15 + Tailwind v4 dApp (Explorer, Curve Studio, Batch Payroll, Unlock Calendar, FlowDAO)
+│   ├── p/flowrail/flowcurve/   # Pure composable curve math (128-bit MulDiv, 4 curves, ASCII charts)
+│   ├── r/flowrail/flowusd/     # FlowUSD (GRC20) registered in r/nt/grc20reg/v0 with open faucet
+│   ├── r/flowrail/flowrail/    # Core realm (O(1) stats, Epoch Unlock Index, M-of-N Committees, banker.IsCanonical, Pull-Safe Cancel)
+│   ├── r/flowrail/flowdao/     # Multi-asset cross-realm DAO Governance & Treasury (ugnot + GRC20)
+│   └── r/flowrail/flowreceipt/ # Canonical p/nt/grc721/v0 Stream Receipt NFT Vault ($FLOWREC)
+├── sdk/                        # @flowrail/sdk — zero-dependency RPC client, BigInt curves, dynamic gas & tx builders (10/10 tests)
+├── web/                        # Next.js 15 + Tailwind v4 dApp (Explorer, Curve Studio, Batch Payroll, FlowDAO, Unlock Calendar)
+├── .github/workflows/ci.yml    # Automated CI: SDK tests + Next.js build + Live onyx-1 audit
 ├── scripts/
 │   ├── test-gno.ps1           # Full GnoVM v1.8.0 test runner (19/19 tests)
 │   ├── deploy-onyx.ps1        # One-command Onyx deployment & demo stream seeder

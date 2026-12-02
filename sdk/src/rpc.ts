@@ -102,4 +102,28 @@ export class FlowrailClient {
     const raw = await this.qeval(`GetUnlockCalendarJSON("${assetKey}")`);
     return JSON.parse(parseQEvalString(raw)) as UnlockCalendarDTO;
   }
+
+  async getUnlockCalendarPage(
+    assetKey = "ugnot",
+    offset = 0,
+    limit = 100
+  ): Promise<{ calendar: UnlockCalendarDTO; nextOffset: number; done: boolean }> {
+    const raw = await this.qeval(`GetUnlockCalendarPageJSON("${assetKey}", ${offset}, ${limit})`);
+    return JSON.parse(parseQEvalString(raw)) as { calendar: UnlockCalendarDTO; nextOffset: number; done: boolean };
+  }
+
+  async getDailyUnlockSchedule(
+    assetKey = "ugnot",
+    startDay = 0,
+    numDays = 30
+  ): Promise<{
+    assetKey: string;
+    symbol: string;
+    decimals: number;
+    startDay: number;
+    buckets: { day: number; dayStartUnix: number; amount: string }[];
+  }> {
+    const raw = await this.qeval(`GetDailyUnlockScheduleJSON("${assetKey}", ${startDay}, ${numDays})`);
+    return JSON.parse(parseQEvalString(raw));
+  }
 }

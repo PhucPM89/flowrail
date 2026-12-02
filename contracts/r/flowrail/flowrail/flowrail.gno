@@ -289,6 +289,57 @@ func CreateLinearFromRealm(
 	return createStreamInternal(sender, recipient, NativeDenom, "GNOT", 6, spec, cancelable, cancelDeadline, pausable, transferable, memo, 0, 0, true)
 }
 
+// CreateLinearGRC20FromRealm allows any on-chain DAO or Treasury Realm to open a
+// GRC20 stablecoin/token Linear stream with optional bounded cancelDeadline.
+// The calling realm must first approve Flowrail's custody address (`RealmAddress()`)
+// via `tok.RealmTeller(0, cur).Approve(flowrail.RealmAddress(), amount)`.
+func CreateLinearGRC20FromRealm(
+	cur realm,
+	assetKey string,
+	recipient address,
+	amount, start, end int64,
+	cancelable bool,
+	cancelDeadline int64,
+	pausable, transferable bool,
+	memo string,
+) uint64 {
+	enterGuard()
+	defer exitGuard()
+
+	if cur.Previous().PkgPath() == "" {
+		panic("flowrail: CreateLinearGRC20FromRealm requires a code realm caller")
+	}
+	sender := cur.Previous().Address()
+	validateRecipient(sender, recipient)
+	memo = sanitizeMemo(memo)
+	key, sym, dec, tok := normalizeAsset(assetKey)
+	if key == NativeDenom || tok == nil {
+		panic("flowrail: CreateLinearGRC20FromRealm requires a registered GRC20 asset")
+	}
+
+	if start == 0 {
+		start = time.Now().Unix()
+	}
+	spec := flowcurve.CurveSpec{
+		Kind:    flowcurve.CurveLinear,
+		Deposit: amount,
+		Start:   start,
+		End:     end,
+	}
+	if err := flowcurve.ValidateSpec(spec); err != nil {
+		panic(err.Error())
+	}
+
+	pullFunds(sender, key, tok, amount, cur)
+	return createStreamInternal(sender, recipient, key, sym, dec, spec, cancelable, cancelDeadline, pausable, transferable, memo, 0, 0, true)
+}
+
+// RealmAddress returns the custody address of the Flowrail realm so external
+// DAO realms can approve GRC20 allowances cleanly without hardcoding addresses.
+func RealmAddress() address {
+	return realmAddr
+}
+
 // CreateCliffFromRealm allows an on-chain Gno DAO or Treasury Realm to open a
 // native ugnot Cliff+Linear vesting stream via canonical Banker capability.
 func CreateCliffFromRealm(
@@ -631,6 +682,7 @@ func withdrawInternal(id uint64, amount int64, to address, requireRecipient bool
 	if s.RemainingLocked() == 0 && s.Status != StatusCanceled {
 		setStreamStatus(s, StatusDepleted)
 	}
+	syncStreamEpochIndex(s)
 	audit := getAudit(s.AssetKey)
 	audit.TotalWithdrawn += amount
 	audit.ActiveLocked -= amount
@@ -693,6 +745,7 @@ func TopUp(cur realm, id uint64, addAmount int64) {
 
 	s.Spec.Deposit += addAmount
 	s.Spec.End += extraDur
+	syncStreamEpochIndex(s)
 
 	audit := getAudit(s.AssetKey)
 	audit.TotalDeposited += addAmount
@@ -750,6 +803,7 @@ func Resume(cur realm, id uint64) {
 	}
 	s.Spec.PausedAt = 0
 	setStreamStatus(s, StatusActive)
+	syncStreamEpochIndex(s)
 
 	chain.Emit(
 		"StreamResumed",
@@ -758,15 +812,64 @@ func Resume(cur realm, id uint64) {
 	)
 }
 
-// ApproveMilestone unlocks an approval-gated tranche on a CurveTranche stream.
-func ApproveMilestone(cur realm, id uint64, trancheIndex int) {
+// SetMilestoneCommittee delegates milestone tranche approvals on an active
+// CurveTranche stream from the single Sender EOA to an on-chain M-of-N Committee.
+func SetMilestoneCommittee(cur realm, id uint64, membersCSV string, threshold int) {
 	enterGuard()
 	defer exitGuard()
 
 	s := mustGetStream(id)
 	if cur.Previous().Address() != s.Sender {
-		panic("flowrail: only sender can approve milestones")
+		panic("flowrail: only sender can configure milestone committee")
 	}
+	if s.Status != StatusActive {
+		panic("flowrail: stream is not active")
+	}
+	if s.Spec.Kind != flowcurve.CurveTranche {
+		panic("flowrail: not a tranche stream")
+	}
+	parts := splitNonEmpty(membersCSV)
+	if len(parts) == 0 || len(parts) > MaxCommitteeMembers {
+		panic("flowrail: committee size must be in [1, 15]")
+	}
+	members := make([]address, 0, len(parts))
+	seen := make(map[string]bool)
+	for _, p := range parts {
+		a := address(p)
+		if !a.IsValid() {
+			panic("flowrail: invalid committee member address")
+		}
+		if seen[a.String()] {
+			panic("flowrail: duplicate committee member")
+		}
+		seen[a.String()] = true
+		members = append(members, a)
+	}
+	if threshold <= 0 || threshold > len(members) {
+		panic("flowrail: invalid committee threshold")
+	}
+
+	s.CommitteeMembers = members
+	s.CommitteeThreshold = threshold
+	s.TrancheApprovals = make([]TrancheVotes, len(s.Spec.Tranches))
+
+	chain.Emit(
+		"MilestoneCommitteeSet",
+		"id", strconv.FormatUint(s.ID, 10),
+		"members", strconv.Itoa(len(members)),
+		"threshold", strconv.Itoa(threshold),
+	)
+}
+
+// ApproveMilestone unlocks an approval-gated tranche on a CurveTranche stream.
+// Supports both single-sender mode (default) and M-of-N committee voting when
+// SetMilestoneCommittee has been configured.
+func ApproveMilestone(cur realm, id uint64, trancheIndex int) {
+	enterGuard()
+	defer exitGuard()
+
+	s := mustGetStream(id)
+	caller := cur.Previous().Address()
 	if s.Status != StatusActive {
 		panic("flowrail: stream is not active")
 	}
@@ -783,6 +886,44 @@ func ApproveMilestone(cur realm, id uint64, trancheIndex int) {
 	if tr.Approved {
 		panic("flowrail: tranche already approved")
 	}
+
+	// M-of-N Committee mode
+	if len(s.CommitteeMembers) > 0 {
+		isMember := false
+		for _, m := range s.CommitteeMembers {
+			if m == caller {
+				isMember = true
+				break
+			}
+		}
+		if !isMember {
+			panic("flowrail: caller is not a milestone committee member")
+		}
+		if len(s.TrancheApprovals) != len(s.Spec.Tranches) {
+			s.TrancheApprovals = make([]TrancheVotes, len(s.Spec.Tranches))
+		}
+		for _, prev := range s.TrancheApprovals[trancheIndex].Voters {
+			if prev == caller {
+				panic("flowrail: committee member already approved this tranche")
+			}
+		}
+		s.TrancheApprovals[trancheIndex].Voters = append(s.TrancheApprovals[trancheIndex].Voters, caller)
+		votes := len(s.TrancheApprovals[trancheIndex].Voters)
+		chain.Emit(
+			"MilestoneCommitteeVote",
+			"id", strconv.FormatUint(s.ID, 10),
+			"tranche_index", strconv.Itoa(trancheIndex),
+			"voter", caller.String(),
+			"votes", strconv.Itoa(votes),
+			"threshold", strconv.Itoa(s.CommitteeThreshold),
+		)
+		if votes < s.CommitteeThreshold {
+			return
+		}
+	} else if caller != s.Sender {
+		panic("flowrail: only sender can approve milestones")
+	}
+
 	tr.Approved = true
 
 	chain.Emit(
@@ -845,6 +986,7 @@ func Cancel(cur realm, id uint64) (recipientClaimable int64, senderRefund int64)
 	s.CanceledAt = now
 	s.Spec.PausedAt = 0
 	setStreamStatus(s, StatusCanceled)
+	syncStreamEpochIndex(s)
 
 	audit := getAudit(s.AssetKey)
 	audit.TotalRefunded += senderRefund
@@ -962,6 +1104,7 @@ func SplitStream(cur realm, id uint64, newRecipient address, bps int64) (keepID 
 	s.Withdrawn += claimable
 	s.SplitOut = unvested
 	setStreamStatus(s, StatusSplit)
+	syncStreamEpochIndex(s)
 
 	audit := getAudit(s.AssetKey)
 	audit.TotalWithdrawn += claimable
@@ -1178,6 +1321,135 @@ func GetUnlockCalendar(assetKey string) UnlockCalendar {
 // GetUnlockCalendarJSON returns the JSON-encoded Proof-of-Lock Unlock Calendar.
 func GetUnlockCalendarJSON(assetKey string) string {
 	return GetUnlockCalendar(assetKey).ToJSON()
+}
+
+// GetUnlockCalendarPage computes exact continuous-curve unlock horizons for an
+// asset over a bounded cursor slice `[offset, offset+limit)` so institutional
+// indexers can aggregate 100,000+ streams deterministically without hitting query
+// gas limits.
+func GetUnlockCalendarPage(assetKey string, offset, limit int) (cal UnlockCalendar, nextOffset int, done bool) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 || limit > 250 {
+		limit = 100
+	}
+	key, sym, dec, _ := normalizeAsset(assetKey)
+	now := time.Now().Unix()
+	t24 := now + 86400
+	t7 := now + 7*86400
+	t30 := now + 30*86400
+	t90 := now + 90*86400
+
+	cal = UnlockCalendar{
+		AssetKey: key,
+		Symbol:   sym,
+		Decimals: dec,
+		ChainNow: now,
+	}
+
+	prefix := key + "|"
+	endKey := key + "}"
+	idx := 0
+	processed := 0
+	hasMore := false
+	assetStreamIndex.Iterate(prefix, endKey, func(_ string, val any) bool {
+		if idx < offset {
+			idx++
+			return false
+		}
+		if processed >= limit {
+			hasMore = true
+			return true
+		}
+		idx++
+		processed++
+		s := mustGetStream(val.(uint64))
+		rem := s.RemainingLocked()
+		if rem <= 0 {
+			return false
+		}
+		cal.ActiveStreams++
+		cal.TotalLocked += rem
+		w0 := s.WithdrawableAt(now)
+		cal.ClaimableNow += w0
+		if s.Status == StatusCanceled || s.Status == StatusPaused {
+			if rem > w0 {
+				cal.Beyond90d += rem - w0
+			}
+			return false
+		}
+		w24 := s.WithdrawableAt(t24)
+		w7 := s.WithdrawableAt(t7)
+		w30 := s.WithdrawableAt(t30)
+		w90 := s.WithdrawableAt(t90)
+		if w24 > w0 {
+			cal.Next24h += w24 - w0
+		}
+		if w7 > w24 {
+			cal.Next7d += w7 - w24
+		}
+		if w30 > w7 {
+			cal.Next30d += w30 - w7
+		}
+		if w90 > w30 {
+			cal.Next90d += w90 - w30
+		}
+		if rem > w90 {
+			cal.Beyond90d += rem - w90
+		}
+		return false
+	})
+	return cal, idx, !hasMore
+}
+
+// GetUnlockCalendarPageJSON returns a paginated JSON envelope for unbounded-scale indexers.
+func GetUnlockCalendarPageJSON(assetKey string, offset, limit int) string {
+	cal, nextOff, done := GetUnlockCalendarPage(assetKey, offset, limit)
+	return ufmt.Sprintf(`{"calendar":%s,"nextOffset":%d,"done":%t}`, cal.ToJSON(), nextOff, done)
+}
+
+// GetDailyUnlockSchedule reads O(numDays) daily epoch unlock buckets directly from
+// `epochUnlockIndex` in strictly O(1) with respect to total stream count N.
+func GetDailyUnlockSchedule(assetKey string, startDay int64, numDays int) []EpochEntry {
+	if numDays <= 0 {
+		numDays = 30
+	}
+	if numDays > 365 {
+		numDays = 365
+	}
+	key, _, _, _ := normalizeAsset(assetKey)
+	if startDay <= 0 {
+		startDay = time.Now().Unix() / SecondsPerDay
+	}
+	out := make([]EpochEntry, 0, numDays)
+	for i := 0; i < numDays; i++ {
+		d := startDay + int64(i)
+		amt := getEpochMass(key, d)
+		if amt > 0 {
+			out = append(out, EpochEntry{Day: d, Amount: amt})
+		}
+	}
+	return out
+}
+
+// GetDailyUnlockScheduleJSON returns the O(numDays) daily institutional unlock index as JSON.
+func GetDailyUnlockScheduleJSON(assetKey string, startDay int64, numDays int) string {
+	key, sym, dec, _ := normalizeAsset(assetKey)
+	if startDay <= 0 {
+		startDay = time.Now().Unix() / SecondsPerDay
+	}
+	entries := GetDailyUnlockSchedule(key, startDay, numDays)
+	var b strings.Builder
+	b.WriteString(ufmt.Sprintf(`{"assetKey":"%s","symbol":"%s","decimals":%d,"startDay":%d,"buckets":[`, escapeJSON(key), escapeJSON(sym), dec, startDay))
+	for i, e := range entries {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(ufmt.Sprintf(`{"day":%d,"dayStartUnix":%d,"amount":"%d"}`, e.Day, e.Day*SecondsPerDay, e.Amount))
+	}
+	b.WriteString(`]}`)
+	return b.String()
 }
 
 // GetStreamJSON returns a deterministic JSON representation of stream `id`.

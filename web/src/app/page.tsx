@@ -709,7 +709,7 @@ export default function FlowrailApp() {
               caller,
               send: "",
               pkg_path: ONYX_CONFIG.flowrailPkgPath,
-              func: "TransferRecipient",
+              func: "TransferStream",
               args: [String(id), newRecipient],
             },
           },

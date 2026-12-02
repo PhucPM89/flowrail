@@ -19,7 +19,7 @@ foreach ($sub in @("p\flowrail", "r\flowrail")) {
 
 Push-Location "$gnoDir\examples"
 try {
-    & "$gobin\gno.exe" test -v ./gno.land/p/flowrail/flowcurve ./gno.land/r/flowrail/flowusd ./gno.land/r/flowrail/flowrail ./gno.land/r/flowrail/flowdao
+    & "$gobin\gno.exe" test -v ./gno.land/p/flowrail/flowcurve ./gno.land/r/flowrail/flowusd ./gno.land/r/flowrail/flowrail ./gno.land/r/flowrail/flowdao ./gno.land/r/flowrail/flowreceipt
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
     Pop-Location

@@ -12,7 +12,12 @@ import {
   buildTopUpMsg,
   buildTransferRecipientMsg,
   buildDAOProposeStreamMsg,
+  buildDAOProposeGRC20StreamMsg,
   buildDAOExecuteProposalMsg,
+  buildSetMilestoneCommitteeMsg,
+  buildReceiptWrapBundleMsgs,
+  buildReceiptClaimToOwnerMsg,
+  buildReceiptUnwrapMsg,
   estimateTxGasAndDeposits,
 } from "../dist/index.js";
 
@@ -247,7 +252,7 @@ test("Dynamic gas & deposit estimator keeps FUSD Approve+Create affordable and s
   // V2 + FlowDAO tx builders
   assert.equal(buildSetCancelDeadlineMsg("g1a", "p", 3, 9999).value.func, "SetCancelDeadline");
   assert.equal(buildTopUpMsg("g1a", "p", 3, "500000", true).value.send, "500000ugnot");
-  assert.equal(buildTransferRecipientMsg("g1a", "p", 3, "g1b").value.func, "TransferRecipient");
+  assert.equal(buildTransferRecipientMsg("g1a", "p", 3, "g1b").value.func, "TransferStream");
   assert.equal(
     buildDAOProposeStreamMsg({
       caller: "g1a",
@@ -280,4 +285,39 @@ test("Dynamic gas & deposit estimator keeps FUSD Approve+Create affordable and s
     }).value.send,
     "1000ugnot"
   );
+});
+
+test("Phase 2 tx builders: M-of-N Committee, Multi-Asset GRC20 DAO & Atomic GRC721 Receipt Wrap", () => {
+  const comm = buildSetMilestoneCommitteeMsg("g1s", "r/flowrail", 4, ["g1a", "g1b", "g1c"], 2);
+  assert.equal(comm.value.func, "SetMilestoneCommittee");
+  assert.deepEqual(comm.value.args, ["4", "g1a,g1b,g1c", "2"]);
+
+  const grc20Prop = buildDAOProposeGRC20StreamMsg({
+    caller: "g1a",
+    daoPkgPath: "r/flowdao",
+    assetKey: "gno.land/r/u/flowusd.FUSD",
+    recipient: "g1b",
+    amount: "3000000000",
+    durationSec: 604800,
+    cancelable: true,
+    cancelWindowSec: 86400,
+    memo: "Stablecoin Grant",
+  });
+  assert.equal(grc20Prop.value.func, "ProposeGRC20Stream");
+  assert.equal(grc20Prop.value.args.length, 7);
+
+  const wrapMsgs = buildReceiptWrapBundleMsgs({
+    caller: "g1alice",
+    flowrailPkgPath: "r/flowrail",
+    receiptPkgPath: "r/flowreceipt",
+    receiptVaultAddr: "g1vault",
+    streamId: 2,
+  });
+  assert.equal(wrapMsgs.length, 3);
+  assert.deepEqual(
+    wrapMsgs.map((m) => m.value.func),
+    ["RegisterWrapIntent", "TransferStream", "FinalizeWrap"]
+  );
+  assert.equal(buildReceiptClaimToOwnerMsg("g1bob", "r/flowreceipt", 2).value.func, "ClaimToOwner");
+  assert.equal(buildReceiptUnwrapMsg("g1bob", "r/flowreceipt", 2).value.func, "UnwrapStream");
 });
