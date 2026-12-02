@@ -478,8 +478,31 @@ export function buildDAOProposeGRC20StreamMsg(params: {
   };
 }
 
+export function buildApproveOperatorMsg(
+  caller: string,
+  flowrailPkgPath: string,
+  streamId: number,
+  operatorAddr: string
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: "",
+      pkg_path: flowrailPkgPath,
+      func: "ApproveOperator",
+      args: [String(streamId), operatorAddr],
+    },
+  };
+}
+
 // ---- GRC721 Stream Receipt Vault (flowreceipt) Tx Builders ----
 
+/**
+ * Atomic 2-message bundle (`ApproveOperator` + `Wrap`) that pulls recipient custody
+ * via `TransferStreamFrom` and mints GRC721 Receipt NFT `#streamId` strictly to `caller`,
+ * eliminating wrap front-running and stale-intent hijacks by construction.
+ */
 export function buildReceiptWrapBundleMsgs(params: {
   caller: string;
   flowrailPkgPath: string;
@@ -488,33 +511,14 @@ export function buildReceiptWrapBundleMsgs(params: {
   streamId: number;
 }): GnoCallMessage[] {
   return [
+    buildApproveOperatorMsg(params.caller, params.flowrailPkgPath, params.streamId, params.receiptVaultAddr),
     {
       type: "/vm.m_call",
       value: {
         caller: params.caller,
         send: "",
         pkg_path: params.receiptPkgPath,
-        func: "RegisterWrapIntent",
-        args: [String(params.streamId)],
-      },
-    },
-    {
-      type: "/vm.m_call",
-      value: {
-        caller: params.caller,
-        send: "",
-        pkg_path: params.flowrailPkgPath,
-        func: "TransferStream",
-        args: [String(params.streamId), params.receiptVaultAddr],
-      },
-    },
-    {
-      type: "/vm.m_call",
-      value: {
-        caller: params.caller,
-        send: "",
-        pkg_path: params.receiptPkgPath,
-        func: "FinalizeWrap",
+        func: "Wrap",
         args: [String(params.streamId)],
       },
     },

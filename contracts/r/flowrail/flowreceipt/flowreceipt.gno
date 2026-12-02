@@ -2,6 +2,16 @@
 // GRC721 Stream Receipt NFTs (gno.land/p/nt/grc721/v0), turning irrevocable
 // future vesting cashflows into composable, tradable, and collateralizable
 // DeFi primitives on Gno.land.
+//
+// Security design:
+//   - Atomic Operator Pull-Wrap: caller authorizes VaultAddress() via
+//     `flowrail.ApproveOperator(streamID, flowreceipt.VaultAddress())`, then calls
+//     `flowreceipt.Wrap(streamID)` which atomically executes `TransferStreamFrom`
+//     and mints the NFT strictly to `caller` — eliminating stale-intent hijacks
+//     and front-running by construction.
+//   - Zero Zombie NFTs: UnwrapStream settles any remaining withdrawable balance
+//     to the NFT owner, burns the NFT (CEI), and transfers stream custody back
+//     when active/paused (or cleanly closes/burns when already depleted/canceled).
 package flowreceipt
 
 import (
@@ -25,7 +35,6 @@ var (
 	token        *grc721.Token
 	ledger       *grc721.PrivateLedger
 	callerTeller grc721.Teller
-	wrapIntents  = avl.NewTree() // streamIDStr -> intended owner address (anti-frontrun lock)
 	wrappedIDs   = avl.NewTree() // paddedStreamID -> uint64
 )
 
@@ -48,7 +57,7 @@ func tokenIDFor(streamID uint64) grc721.TokenID {
 	return grc721.TokenID(strconv.FormatUint(streamID, 10))
 }
 
-// VaultAddress returns the receipt realm custody address that receives stream ownership on wrap.
+// VaultAddress returns the receipt realm custody address authorized via flowrail.ApproveOperator.
 func VaultAddress() address {
 	return vaultAddr
 }
@@ -58,49 +67,29 @@ func Token() *grc721.Token {
 	return token
 }
 
-// RegisterWrapIntent locks the wrapping right for `streamID` to its current recipient
-// before they transfer recipient custody to VaultAddress(), eliminating wrap front-running.
-func RegisterWrapIntent(cur realm, streamID uint64) {
+// Wrap atomically pulls recipient custody of `streamID` from `caller` into VaultAddress()
+// using `flowrail.TransferStreamFrom` (requires prior `flowrail.ApproveOperator(streamID, VaultAddress())`)
+// and mints canonical GRC721 Receipt NFT `#streamID` strictly to `caller`.
+func Wrap(cur realm, streamID uint64) grc721.TokenID {
 	caller := cur.Previous().Address()
-	s := flowrail.GetStream(streamID)
-	if s.Recipient != caller {
-		panic("flowreceipt: only current stream recipient can register wrap intent")
+	if !caller.IsValid() {
+		panic("flowreceipt: invalid caller")
 	}
-	if !s.Transferable {
-		panic("flowreceipt: stream is not transferable")
-	}
-	if s.Status != flowrail.StatusActive && s.Status != flowrail.StatusPaused {
-		panic("flowreceipt: stream is not active or paused")
-	}
-	wrapIntents.Set(strconv.FormatUint(streamID, 10), caller)
-}
 
-// FinalizeWrap verifies that `flowreceipt` is now the on-chain Recipient of `streamID`
-// and mints GRC721 Receipt NFT `#streamID` strictly to the registered owner.
-func FinalizeWrap(cur realm, streamID uint64) grc721.TokenID {
-	idKey := strconv.FormatUint(streamID, 10)
-	v := wrapIntents.Get(idKey)
-	if v == nil {
-		panic("flowreceipt: call RegisterWrapIntent before transferring stream")
-	}
-	owner := v.(address)
-	s := flowrail.GetStream(streamID)
-	if s.Recipient != vaultAddr {
-		panic("flowreceipt: stream recipient has not been transferred to receipt vault")
-	}
+	// Atomically pull stream custody from caller -> vaultAddr (front-run impossible).
+	flowrail.TransferStreamFrom(cross(cur), streamID, caller, vaultAddr)
 
 	tid := tokenIDFor(streamID)
-	if err := ledger.Mint(owner, tid); err != nil {
+	if err := ledger.Mint(caller, tid); err != nil {
 		panic("flowreceipt: mint failed: " + err.Error())
 	}
-	wrapIntents.Remove(idKey)
 	wrappedIDs.Set(padID(streamID), streamID)
 
 	chain.Emit(
 		"StreamWrapped",
-		"stream_id", idKey,
+		"stream_id", strconv.FormatUint(streamID, 10),
 		"token_id", tid.String(),
-		"owner", owner.String(),
+		"owner", caller.String(),
 		"collateral_grade", strconv.FormatBool(IsCollateralGrade(streamID)),
 	)
 	return tid
@@ -125,8 +114,14 @@ func ClaimToOwner(cur realm, streamID uint64) int64 {
 	return withdrawn
 }
 
-// UnwrapStream burns GRC721 Receipt NFT `#streamID` and transfers direct Flowrail
-// stream recipient rights back to the NFT owner.
+// UnwrapStream settles any currently withdrawable balance directly to the NFT owner,
+// burns GRC721 Receipt NFT `#streamID`, and returns direct Flowrail stream custody
+// to `owner` (if still active/paused and `owner != s.Sender`).
+// If the underlying stream is already depleted or canceled (after settling Pull-Safe
+// vested balance), the NFT burns cleanly with zero zombie NFTs left behind.
+// If the stream's original Sender purchased the NFT while still active/paused,
+// `UnwrapStream` requires either transferring the NFT to a non-sender address or
+// waiting until depletion/cancellation so `flowrail` recipient != sender invariant holds.
 func UnwrapStream(cur realm, streamID uint64) {
 	caller := cur.Previous().Address()
 	tid := tokenIDFor(streamID)
@@ -138,18 +133,35 @@ func UnwrapStream(cur realm, streamID uint64) {
 		panic("flowreceipt: only current receipt NFT owner can unwrap")
 	}
 
-	// Burn NFT BEFORE transferring recipient custody back (CEI).
+	s := flowrail.GetStream(streamID)
+	now := time.Now().Unix()
+
+	// Settle any pending withdrawable funds (including Pull-Safe Canceled vested funds!) directly to owner.
+	if s.WithdrawableAt(now) > 0 {
+		flowrail.WithdrawTo(cross(cur), streamID, 0, owner)
+		s = flowrail.GetStream(streamID)
+	}
+
+	isOpen := s.Status == flowrail.StatusActive || s.Status == flowrail.StatusPaused
+	if isOpen && owner == s.Sender {
+		panic("flowreceipt: original sender cannot hold active stream as recipient; transfer NFT or cancel/deplete first")
+	}
+
+	// Burn NFT BEFORE external TransferStream interaction (CEI).
 	if err := ledger.Burn(tid); err != nil {
 		panic("flowreceipt: burn failed: " + err.Error())
 	}
 	wrappedIDs.Remove(padID(streamID))
 
-	flowrail.TransferStream(cross(cur), streamID, owner)
+	if isOpen {
+		flowrail.TransferStream(cross(cur), streamID, owner)
+	}
 
 	chain.Emit(
 		"StreamUnwrapped",
 		"stream_id", strconv.FormatUint(streamID, 10),
 		"owner", owner.String(),
+		"returned_active", strconv.FormatBool(isOpen),
 	)
 }
 
@@ -209,7 +221,7 @@ func TransferFrom(cur realm, from, to address, tid grc721.TokenID) {
 func Render(_ string) string {
 	var b strings.Builder
 	b.WriteString("# Flowrail Stream Receipt Vault (GRC721 — `$FLOWREC`)\n\n")
-	b.WriteString("Wraps transferable **Flowrail** payment streams into canonical `p/nt/grc721/v0` Receipt NFTs so future vesting cashflows can be traded or pledged as DeFi lending collateral.\n\n")
+	b.WriteString("Wraps transferable **Flowrail** payment streams atomically via `ApproveOperator` + `Wrap` into canonical `p/nt/grc721/v0` Receipt NFTs so future vesting cashflows can be traded or pledged as DeFi lending collateral.\n\n")
 	b.WriteString(ufmt.Sprintf(
 		"**Vault Address:** `%s` | **Wrapped Receipt Supply:** `%d` | **NFT Standard:** `gno.land/p/nt/grc721/v0`\n\n",
 		vaultAddr.String(), token.TotalSupply(),
@@ -221,6 +233,7 @@ func Render(_ string) string {
 	}
 
 	now := time.Now().Unix()
+	flowrailWebPath := "/" + strings.TrimPrefix(flowrail.RealmPkgPath(), "gno.land/")
 	tbl := mdtable.Table{
 		Headers: []string{"Token / Stream", "Asset", "Collateral Grade", "Owner", "Remaining Locked", "Claimable Now", "Actions"},
 	}
@@ -236,7 +249,7 @@ func Render(_ string) string {
 		claimURL := txlink.NewLink("ClaimToOwner").AddArgs("streamID", idStr).URL()
 		unwrapURL := txlink.NewLink("UnwrapStream").AddArgs("streamID", idStr).URL()
 		tbl.Append([]string{
-			"FLOWREC #" + idStr,
+			ufmt.Sprintf("[FLOWREC #%s](%s:stream/%s)", idStr, flowrailWebPath, idStr),
 			s.Symbol,
 			grade,
 			owner.String()[:12] + "...",

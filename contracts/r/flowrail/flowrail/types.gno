@@ -81,10 +81,12 @@ type Stream struct {
 	CreatedAt          int64
 	CanceledAt         int64
 	Memo               string
-	CommitteeMembers   []address      // optional M-of-N milestone committee (empty = single-sender mode)
+	ApprovedOperator   address        // single-stream ERC-721-style operator for atomic 1-tx wraps/zaps
+	CommitteeMembers   []address      // optional immutable M-of-N milestone committee (empty = single-sender mode)
 	CommitteeThreshold int            // required unique committee votes per gated tranche
 	TrancheApprovals   []TrancheVotes // per-tranche voter list when CommitteeMembers is set
-	EpochEntries       []EpochEntry   // recorded O(1) daily epoch index contributions
+	RateDeltaEntries   []EpochEntry   // recorded O(1) slope-delta daily emission contributions
+	DiscreteEntries    []EpochEntry   // recorded O(1) discrete cliff/tranche/residual unlock mass
 }
 
 // AssetAudit tracks exact global conservation-of-funds per asset in O(1).
@@ -191,9 +193,13 @@ func (s *Stream) Clone() *Stream {
 			}
 		}
 	}
-	if len(s.EpochEntries) > 0 {
-		cp.EpochEntries = make([]EpochEntry, len(s.EpochEntries))
-		copy(cp.EpochEntries, s.EpochEntries)
+	if len(s.RateDeltaEntries) > 0 {
+		cp.RateDeltaEntries = make([]EpochEntry, len(s.RateDeltaEntries))
+		copy(cp.RateDeltaEntries, s.RateDeltaEntries)
+	}
+	if len(s.DiscreteEntries) > 0 {
+		cp.DiscreteEntries = make([]EpochEntry, len(s.DiscreteEntries))
+		copy(cp.DiscreteEntries, s.DiscreteEntries)
 	}
 	return &cp
 }

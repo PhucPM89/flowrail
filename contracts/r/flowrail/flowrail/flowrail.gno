@@ -103,9 +103,14 @@ func pullFunds(sender address, assetKey string, tok *grc20.Token, amount int64, 
 	if len(originSend) > 0 {
 		panic("flowrail: do not send native coins when funding a GRC20 stream")
 	}
+	before := tok.BalanceOf(rlm.Address())
 	teller := tok.RealmTeller(0, rlm)
 	if err := teller.TransferFrom(0, rlm, sender, rlm.Address(), amount); err != nil {
 		panic("flowrail: GRC20 TransferFrom failed: " + err.Error())
+	}
+	after := tok.BalanceOf(rlm.Address())
+	if after-before != amount {
+		panic("flowrail: fee-on-transfer or rebasing GRC20 rejected (custody delta mismatch)")
 	}
 }
 
@@ -338,6 +343,12 @@ func CreateLinearGRC20FromRealm(
 // DAO realms can approve GRC20 allowances cleanly without hardcoding addresses.
 func RealmAddress() address {
 	return realmAddr
+}
+
+// RealmPkgPath returns the canonical deployed package path of this Flowrail realm
+// so consumer realms (FlowDAO, FlowReceipt) render exact gnoweb deep links.
+func RealmPkgPath() string {
+	return realmPkgPath
 }
 
 // CreateCliffFromRealm allows an on-chain Gno DAO or Treasury Realm to open a
@@ -781,6 +792,7 @@ func Pause(cur realm, id uint64) {
 	}
 	s.Spec.PausedAt = now
 	setStreamStatus(s, StatusPaused)
+	syncStreamEpochIndex(s)
 
 	chain.Emit("StreamPaused", "id", strconv.FormatUint(s.ID, 10), "paused_at", strconv.FormatInt(now, 10))
 }
@@ -827,6 +839,9 @@ func SetMilestoneCommittee(cur realm, id uint64, membersCSV string, threshold in
 	}
 	if s.Spec.Kind != flowcurve.CurveTranche {
 		panic("flowrail: not a tranche stream")
+	}
+	if len(s.CommitteeMembers) > 0 {
+		panic("flowrail: milestone committee is immutable once configured")
 	}
 	parts := splitNonEmpty(membersCSV)
 	if len(parts) == 0 || len(parts) > MaxCommitteeMembers {
@@ -925,6 +940,7 @@ func ApproveMilestone(cur realm, id uint64, trancheIndex int) {
 	}
 
 	tr.Approved = true
+	syncStreamEpochIndex(s)
 
 	chain.Emit(
 		"MilestoneApproved",
@@ -1025,6 +1041,7 @@ func TransferStream(cur realm, id uint64, newRecipient address) {
 
 	oldRecipient := s.Recipient
 	s.Recipient = newRecipient
+	s.ApprovedOperator = ""
 	reindexRecipient(s, oldRecipient, newRecipient)
 
 	chain.Emit(
@@ -1032,6 +1049,73 @@ func TransferStream(cur realm, id uint64, newRecipient address) {
 		"id", strconv.FormatUint(s.ID, 10),
 		"from", oldRecipient.String(),
 		"to", newRecipient.String(),
+	)
+}
+
+// ApproveOperator authorizes a single operator realm/address (such as the GRC721
+// Receipt Vault or a lending adapter) to atomically pull custody of stream `id`
+// via TransferStreamFrom in one transaction, eliminating wrap front-running.
+// Pass an empty address ("") to revoke an existing approval.
+func ApproveOperator(cur realm, id uint64, operator address) {
+	enterGuard()
+	defer exitGuard()
+
+	s := mustGetStream(id)
+	if cur.Previous().Address() != s.Recipient {
+		panic("flowrail: only recipient can approve operator")
+	}
+	if !s.Transferable {
+		panic("flowrail: stream is non-transferable")
+	}
+	if s.Status != StatusActive && s.Status != StatusPaused {
+		panic("flowrail: cannot approve operator on closed stream")
+	}
+	if operator != "" && !operator.IsValid() {
+		panic("flowrail: invalid operator address")
+	}
+	s.ApprovedOperator = operator
+
+	chain.Emit(
+		"OperatorApproved",
+		"id", strconv.FormatUint(s.ID, 10),
+		"recipient", s.Recipient.String(),
+		"operator", operator.String(),
+	)
+}
+
+// TransferStreamFrom lets an approved operator (or the recipient directly) transfer
+// stream `id` atomically from `from` to `to` and clears the single-use approval.
+func TransferStreamFrom(cur realm, id uint64, from, to address) {
+	enterGuard()
+	defer exitGuard()
+
+	s := mustGetStream(id)
+	caller := cur.Previous().Address()
+	if s.Recipient != from {
+		panic("flowrail: transfer from incorrect recipient")
+	}
+	if caller != from && (s.ApprovedOperator == "" || caller != s.ApprovedOperator) {
+		panic("flowrail: caller is not recipient or approved operator")
+	}
+	if !s.Transferable {
+		panic("flowrail: stream is non-transferable")
+	}
+	if s.Status != StatusActive && s.Status != StatusPaused {
+		panic("flowrail: cannot transfer closed stream")
+	}
+	if !to.IsValid() || to == s.Recipient || to == s.Sender || to == realmAddr {
+		panic("flowrail: invalid new recipient")
+	}
+
+	s.Recipient = to
+	s.ApprovedOperator = ""
+	reindexRecipient(s, from, to)
+
+	chain.Emit(
+		"StreamTransferred",
+		"id", strconv.FormatUint(s.ID, 10),
+		"from", from.String(),
+		"to", to.String(),
 	)
 }
 
@@ -1409,8 +1493,9 @@ func GetUnlockCalendarPageJSON(assetKey string, offset, limit int) string {
 	return ufmt.Sprintf(`{"calendar":%s,"nextOffset":%d,"done":%t}`, cal.ToJSON(), nextOff, done)
 }
 
-// GetDailyUnlockSchedule reads O(numDays) daily epoch unlock buckets directly from
-// `epochUnlockIndex` in strictly O(1) with respect to total stream count N.
+// GetDailyUnlockSchedule computes exact daily scheduled unlocks in O(active_days + numDays),
+// completely independent of total stream count N, by sweeping the Slope-Delta Difference Array
+// (`epochRateDeltaIndex`) and adding exact discrete cliff/tranche unlocks (`epochDiscreteIndex`).
 func GetDailyUnlockSchedule(assetKey string, startDay int64, numDays int) []EpochEntry {
 	if numDays <= 0 {
 		numDays = 30
@@ -1422,12 +1507,25 @@ func GetDailyUnlockSchedule(assetKey string, startDay int64, numDays int) []Epoc
 	if startDay <= 0 {
 		startDay = time.Now().Unix() / SecondsPerDay
 	}
+
+	// Prefix-sum active continuous daily emission rate up to startDay (touches ONLY unique UTC days).
+	var runningRate int64
+	prefix := key + "#"
+	endBeforeStart := rateDeltaKey(key, startDay)
+	epochRateDeltaIndex.Iterate(prefix, endBeforeStart, func(_ string, val any) bool {
+		runningRate += val.(int64)
+		return false
+	})
+
 	out := make([]EpochEntry, 0, numDays)
 	for i := 0; i < numDays; i++ {
 		d := startDay + int64(i)
-		amt := getEpochMass(key, d)
-		if amt > 0 {
-			out = append(out, EpochEntry{Day: d, Amount: amt})
+		if v := epochRateDeltaIndex.Get(rateDeltaKey(key, d)); v != nil {
+			runningRate += v.(int64)
+		}
+		dayTotal := runningRate + getDiscreteMass(key, d)
+		if dayTotal > 0 {
+			out = append(out, EpochEntry{Day: d, Amount: dayTotal})
 		}
 	}
 	return out

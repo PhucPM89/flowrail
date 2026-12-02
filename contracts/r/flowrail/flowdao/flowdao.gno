@@ -373,11 +373,8 @@ func Render(_ string) string {
 		streamLink := "-"
 		if p.Executed {
 			status = "Executed"
-			streamLink = ufmt.Sprintf("[Stream #%d](/r/%s:stream/%d)", p.FlowrailStream, strings.TrimPrefix(daoPkgPath, "gno.land/r/"), p.FlowrailStream)
-			if strings.HasSuffix(daoPkgPath, "/flowdao") {
-				base := strings.TrimSuffix(strings.TrimPrefix(daoPkgPath, "gno.land"), "/flowdao")
-				streamLink = ufmt.Sprintf("[Stream #%d](%s/flowrail:stream/%d)", p.FlowrailStream, base, p.FlowrailStream)
-			}
+			flowrailWebPath := "/" + strings.TrimPrefix(flowrail.RealmPkgPath(), "gno.land/")
+			streamLink = ufmt.Sprintf("[Stream #%d](%s:stream/%d)", p.FlowrailStream, flowrailWebPath, p.FlowrailStream)
 		} else if p.VoteCount >= quorum {
 			execURL := txlink.NewLink("ExecuteProposal").AddArgs("id", idStr).URL()
 			status = ufmt.Sprintf("[Execute Now](%s)", execURL)

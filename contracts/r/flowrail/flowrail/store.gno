@@ -9,15 +9,16 @@ import (
 )
 
 var (
-	streams          = avl.NewTree() // paddedID -> *Stream
-	senderIndex      = avl.NewTree() // sender+"/"+paddedID -> uint64
-	recipientIndex   = avl.NewTree() // recipient+"/"+paddedID -> uint64
-	assetStreamIndex = avl.NewTree() // assetKey+"|"+paddedID -> uint64
-	epochUnlockIndex = avl.NewTree() // assetKey+"#"+paddedDay -> int64 (O(1)-in-N daily unlock mass)
-	assetAudits      = avl.NewTree() // assetKey -> *AssetAudit
-	statusCounts     [5]uint64       // O(1) incremental counts indexed by Status
-	nextStreamID     uint64
-	reentrancyLock   bool
+	streams             = avl.NewTree() // paddedID -> *Stream
+	senderIndex         = avl.NewTree() // sender+"/"+paddedID -> uint64
+	recipientIndex      = avl.NewTree() // recipient+"/"+paddedID -> uint64
+	assetStreamIndex    = avl.NewTree() // assetKey+"|"+paddedID -> uint64
+	epochRateDeltaIndex = avl.NewTree() // assetKey+"#"+paddedDay -> int64 (O(1) slope-delta daily continuous rate)
+	epochDiscreteIndex  = avl.NewTree() // assetKey+"@"+paddedDay -> int64 (O(1) discrete cliff/tranche/residual unlock mass)
+	assetAudits         = avl.NewTree() // assetKey -> *AssetAudit
+	statusCounts        [5]uint64       // O(1) incremental counts indexed by Status
+	nextStreamID        uint64
+	reentrancyLock      bool
 )
 
 func padEpochDay(day int64) string {
@@ -31,76 +32,166 @@ func padEpochDay(day int64) string {
 	return strings.Repeat("0", 12-len(raw)) + raw
 }
 
-func epochIndexKey(assetKey string, day int64) string {
-	return assetKey + "#" + padEpochDay(day)
-}
-
-func addEpochMass(assetKey string, day, delta int64) {
+func addTreeInt64(tree *avl.Tree, key string, delta int64) {
 	if delta == 0 {
 		return
 	}
-	k := epochIndexKey(assetKey, day)
 	var existing int64
-	if v := epochUnlockIndex.Get(k); v != nil {
+	if v := tree.Get(key); v != nil {
 		existing = v.(int64)
 	}
 	next := existing + delta
-	if next <= 0 {
-		epochUnlockIndex.Remove(k)
+	if next == 0 {
+		tree.Remove(key)
 	} else {
-		epochUnlockIndex.Set(k, next)
+		tree.Set(key, next)
 	}
 }
 
-func getEpochMass(assetKey string, day int64) int64 {
-	if v := epochUnlockIndex.Get(epochIndexKey(assetKey, day)); v != nil {
+func rateDeltaKey(assetKey string, day int64) string {
+	return assetKey + "#" + padEpochDay(day)
+}
+
+func discreteKey(assetKey string, day int64) string {
+	return assetKey + "@" + padEpochDay(day)
+}
+
+func getDiscreteMass(assetKey string, day int64) int64 {
+	if v := epochDiscreteIndex.Get(discreteKey(assetKey, day)); v != nil {
 		return v.(int64)
 	}
 	return 0
 }
 
-// computeStreamEpochEntries maps a stream's current RemainingLocked custody mass
-// onto UTC day buckets so institutional unlock schedules can be queried in O(days)
-// independent of total stream count N.
-func computeStreamEpochEntries(s *Stream) []EpochEntry {
+// computeStreamEmissionDeltas decomposes a stream's locked custody into:
+//  1. Slope-delta difference-array entries (`dailyRate` added at startDay, subtracted at endDay)
+//     for continuous Linear & post-cliff Linear schedules — enabling true O(days) daily emission
+//     prefix-sums independent of total stream count N.
+//  2. Discrete unlock entries for exact Cliff lump sums, individual unwithdrawn Tranches
+//     (matching unlocked vs gated tranches accurately, never misattributing out-of-order withdrawals),
+//     exponential maturity, or residual rounding dust so total conservation holds strictly.
+func computeStreamEmissionDeltas(s *Stream) (rateDeltas []EpochEntry, discrete []EpochEntry) {
 	rem := s.RemainingLocked()
 	if rem <= 0 {
-		return nil
+		return nil, nil
 	}
 	if s.Status == StatusCanceled {
-		return []EpochEntry{{Day: s.CanceledAt / SecondsPerDay, Amount: rem}}
+		return nil, []EpochEntry{{Day: s.CanceledAt / SecondsPerDay, Amount: rem}}
 	}
-	if s.Spec.Kind == flowcurve.CurveTranche && len(s.Spec.Tranches) > 0 {
-		// Allocate remaining locked mass across tranches from latest to earliest
-		// (since earlier unlocked tranches are withdrawn first).
-		var raw []EpochEntry
-		left := rem
-		for i := len(s.Spec.Tranches) - 1; i >= 0 && left > 0; i-- {
-			amt := s.Spec.Tranches[i].Amount
-			if amt > left {
-				amt = left
+	if s.Status == StatusPaused {
+		// Frozen while paused: track custody mass on effective end day until resumed.
+		endTs := s.Spec.End + s.Spec.TotalPaused
+		return nil, []EpochEntry{{Day: endTs / SecondsPerDay, Amount: rem}}
+	}
+
+	switch s.Spec.Kind {
+	case flowcurve.CurveTranche:
+		// Attribute s.Withdrawn strictly to unlocked tranches in chronological order first,
+		// so locked/unapproved earlier tranches NEVER get misattributed to later days.
+		withdrawnLeft := s.Withdrawn
+		for _, tr := range s.Spec.Tranches {
+			trRem := tr.Amount
+			if (!tr.RequireApproval || tr.Approved) && withdrawnLeft > 0 {
+				if withdrawnLeft >= trRem {
+					withdrawnLeft -= trRem
+					trRem = 0
+				} else {
+					trRem -= withdrawnLeft
+					withdrawnLeft = 0
+				}
 			}
-			raw = append(raw, EpochEntry{Day: s.Spec.Tranches[i].UnlockAt / SecondsPerDay, Amount: amt})
-			left -= amt
+			if trRem > 0 {
+				discrete = append(discrete, EpochEntry{Day: tr.UnlockAt / SecondsPerDay, Amount: trRem})
+			}
 		}
-		return raw
+		return nil, discrete
+
+	case flowcurve.CurveLinear:
+		startDay := (s.Spec.Start + s.Spec.TotalPaused) / SecondsPerDay
+		endDay := (s.Spec.End + s.Spec.TotalPaused) / SecondsPerDay
+		if endDay <= startDay {
+			return nil, []EpochEntry{{Day: endDay, Amount: rem}}
+		}
+		days := endDay - startDay
+		dailyRate := rem / days
+		residual := rem - dailyRate*days
+		if dailyRate > 0 {
+			rateDeltas = []EpochEntry{
+				{Day: startDay, Amount: dailyRate},
+				{Day: endDay, Amount: -dailyRate},
+			}
+		}
+		if residual > 0 {
+			discrete = []EpochEntry{{Day: endDay, Amount: residual}}
+		}
+		return rateDeltas, discrete
+
+	case flowcurve.CurveCliffLinear:
+		cliffDay := (s.Spec.Cliff + s.Spec.TotalPaused) / SecondsPerDay
+		endDay := (s.Spec.End + s.Spec.TotalPaused) / SecondsPerDay
+		cliffMass := s.Spec.CliffAmount
+		if cliffMass == 0 {
+			// Proportional catch-up at cliff
+			cliffMass = flowcurve.MulDiv(s.Spec.Deposit, s.Spec.Cliff-s.Spec.Start, s.Spec.End-s.Spec.Start)
+		}
+		// Subtract withdrawn from cliffMass first, then linear tail
+		if s.Withdrawn >= cliffMass {
+			cliffMass = 0
+		} else {
+			cliffMass -= s.Withdrawn
+		}
+		if cliffMass > rem {
+			cliffMass = rem
+		}
+		tailMass := rem - cliffMass
+		if cliffMass > 0 {
+			discrete = append(discrete, EpochEntry{Day: cliffDay, Amount: cliffMass})
+		}
+		if tailMass > 0 {
+			if endDay <= cliffDay {
+				discrete = append(discrete, EpochEntry{Day: endDay, Amount: tailMass})
+			} else {
+				days := endDay - cliffDay
+				dailyRate := tailMass / days
+				residual := tailMass - dailyRate*days
+				if dailyRate > 0 {
+					rateDeltas = []EpochEntry{
+						{Day: cliffDay, Amount: dailyRate},
+						{Day: endDay, Amount: -dailyRate},
+					}
+				}
+				if residual > 0 {
+					discrete = append(discrete, EpochEntry{Day: endDay, Amount: residual})
+				}
+			}
+		}
+		return rateDeltas, discrete
+
+	default:
+		// Exponential convex curves concentrate mass toward maturity.
+		endTs := s.Spec.End + s.Spec.TotalPaused
+		return nil, []EpochEntry{{Day: endTs / SecondsPerDay, Amount: rem}}
 	}
-	// Continuous curves: record remaining locked mass at effective maturity day.
-	endTs := s.Spec.End + s.Spec.TotalPaused
-	return []EpochEntry{{Day: endTs / SecondsPerDay, Amount: rem}}
 }
 
-// syncStreamEpochIndex updates epochUnlockIndex incrementally in O(1) on every
-// stream lifecycle transition (Create, Withdraw, TopUp, Resume, Cancel, Split).
+// syncStreamEpochIndex updates both the O(1) slope-delta difference array and
+// discrete unlock index atomically on every stream lifecycle change.
 func syncStreamEpochIndex(s *Stream) {
-	for _, old := range s.EpochEntries {
-		addEpochMass(s.AssetKey, old.Day, -old.Amount)
+	for _, old := range s.RateDeltaEntries {
+		addTreeInt64(epochRateDeltaIndex, rateDeltaKey(s.AssetKey, old.Day), -old.Amount)
 	}
-	next := computeStreamEpochEntries(s)
-	for _, entry := range next {
-		addEpochMass(s.AssetKey, entry.Day, entry.Amount)
+	for _, old := range s.DiscreteEntries {
+		addTreeInt64(epochDiscreteIndex, discreteKey(s.AssetKey, old.Day), -old.Amount)
 	}
-	s.EpochEntries = next
+	rd, disc := computeStreamEmissionDeltas(s)
+	for _, entry := range rd {
+		addTreeInt64(epochRateDeltaIndex, rateDeltaKey(s.AssetKey, entry.Day), entry.Amount)
+	}
+	for _, entry := range disc {
+		addTreeInt64(epochDiscreteIndex, discreteKey(s.AssetKey, entry.Day), entry.Amount)
+	}
+	s.RateDeltaEntries = rd
+	s.DiscreteEntries = disc
 }
 
 func padID(id uint64) string {

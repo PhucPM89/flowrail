@@ -313,10 +313,10 @@ test("Phase 2 tx builders: M-of-N Committee, Multi-Asset GRC20 DAO & Atomic GRC7
     receiptVaultAddr: "g1vault",
     streamId: 2,
   });
-  assert.equal(wrapMsgs.length, 3);
+  assert.equal(wrapMsgs.length, 2);
   assert.deepEqual(
     wrapMsgs.map((m) => m.value.func),
-    ["RegisterWrapIntent", "TransferStream", "FinalizeWrap"]
+    ["ApproveOperator", "Wrap"]
   );
   assert.equal(buildReceiptClaimToOwnerMsg("g1bob", "r/flowreceipt", 2).value.func, "ClaimToOwner");
   assert.equal(buildReceiptUnwrapMsg("g1bob", "r/flowreceipt", 2).value.func, "UnwrapStream");
