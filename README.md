@@ -5,7 +5,8 @@
 **Programmable Token Streaming, Milestone-Gated Vesting, Cross-Realm DAO Treasury Streaming & Proof-of-Lock Unlock Calendars**
 
 [![Testnet](https://img.shields.io/badge/Testnet-onyx--1%20%7C%20v1.8.0-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2)
-[![VM Tests](https://img.shields.io/badge/Tests-19%2F19%20PASS-0ea5e9?style=for-the-badge)](#verification--real-internet-e2e-audit)
+[![CI](https://img.shields.io/github/actions/workflow/status/PhucPM89/flowrail/ci.yml?branch=main&style=for-the-badge&label=CI%20%26%20Live%20Audit)](https://github.com/PhucPM89/flowrail/actions/workflows/ci.yml)
+[![VM Tests](https://img.shields.io/badge/GnoVM%20%2B%20SDK-28%2F28%20PASS-0ea5e9?style=for-the-badge)](#verification--real-internet-e2e-audit)
 [![Live Solvency](https://img.shields.io/badge/O(1)%20Solvency-VERIFIED%20PASS-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:audit)
 [![Cross-Realm DAO](https://img.shields.io/badge/FlowDAO-LIVE%20ON--CHAIN-8b5cf6?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate?style=for-the-badge)](#license)
@@ -122,7 +123,13 @@ powershell -ExecutionPolicy Bypass -File scripts/test-gno.ps1
   - `TestConservationOfFundsInvariant`: prime-amount multi-actor stress test across all curves, nested 2-level splits, batch excess refund, pause/resume, top-up, pull-safe cancel, and full drain down to strictly `0` locked dust
 - `r/flowrail/flowdao`: **1/1 PASS** (`TestCrossRealmDAOStreamingLifecycle`: real cross-realm governance vote → canonical banker handoff → `flowrail.CreateLinearFromRealm` → live recipient withdrawal → pull-safe `CancelDAOStream`).
 
-### 2. Live Internet Audit Against `onyx-1` (`0 Discrepancies`)
+### 2. `@flowrail/sdk` Unit & Property Suite (`9/9 PASS`)
+```bash
+cd sdk && npm test
+```
+Verifies 128-bit BigInt overflow safety, 250 randomized monotonic linear schedules, Cliff+Linear (proportional & custom lump-sum), Exponential (`t²/t³/t⁴`), Milestone Tranche approval gates, Pause/Resume freeze continuity, Pull-Safe Cancel, and dynamic gas/storage-deposit estimation.
+
+### 3. Live Internet Audit Against `onyx-1` (`0 Discrepancies`)
 Run this script at any time to audit live `flowrail/v2` and `flowdao` over HTTPS directly from `rpc.onyx.testnets.gno.land`:
 ```bash
 cd sdk && npm install && npm run build
@@ -175,14 +182,6 @@ gnokey add mykey
 # Fund address at https://onyx.testnets.gno.land/faucet
 powershell -ExecutionPolicy Bypass -File scripts/deploy-onyx.ps1 -KeyName mykey -SeedDemoStreams
 ```
-
----
-
-## 6-Month Post-Hackathon Retention Roadmap
-
-1. **Months 1–2 — GovDAO & GRC721 Stream Receipts:** Integrate `flowcurve` and `CreateLinearFromRealm` directly into Gno GovDAO grant execution modules, plus optional GRC721 transferable stream receipt NFTs.
-2. **Months 3–4 — Multi-Sig Milestone Committees & Sub-Realm Isolation:** Add `p/nt/groups/v0` multi-party milestone sign-off committees and per-DAO isolated custody accounts using Gno `v1.8.0` `cur.Sub()`.
-3. **Months 5–6 — Mainnet (`gnoland-1`) Readiness:** Formal external audit, expanded property fuzzing harness, and published `@flowrail/sdk` npm package for Gno ecosystem treasuries.
 
 ---
 

@@ -14,17 +14,20 @@ import {
   CheckCircle2,
   FlaskConical,
   Radio,
+  Landmark,
 } from "lucide-react";
 import {
   ONYX_CONFIG,
   ProtocolStatsDTO,
   StreamDTO,
   UnlockCalendarDTO,
+  FlowDAOStateDTO,
   GnoCallMessage,
   broadcastAdena,
   connectAdena,
   createSandboxData,
   fetchLiveProtocolData,
+  fetchLiveDAOState,
   formatAmount,
   shortAddr,
   vestedAtBigInt,
@@ -35,8 +38,9 @@ import { StreamDetailModal } from "@/components/StreamDetailModal";
 import { CreateStreamPanel, CreateStreamPayload } from "@/components/CreateStreamPanel";
 import { BatchPayrollPanel, BatchPayrollPayload } from "@/components/BatchPayrollPanel";
 import { AuditPanel } from "@/components/AuditPanel";
+import { FlowDAOPanel, DAOProposalFormPayload } from "@/components/FlowDAOPanel";
 
-type TabId = "explorer" | "create" | "batch" | "audit";
+type TabId = "explorer" | "create" | "batch" | "dao" | "audit";
 
 // Deterministic SSR epoch prevents Next.js static prerender vs client hydration mismatch;
 // synced to real wall-clock immediately on client mount.
@@ -56,6 +60,7 @@ export default function FlowrailApp() {
   const [stats, setStats] = useState<ProtocolStatsDTO>(initialSandbox.stats);
   const [streams, setStreams] = useState<StreamDTO[]>(initialSandbox.streams);
   const [calendars, setCalendars] = useState<UnlockCalendarDTO[]>([]);
+  const [daoState, setDaoState] = useState<FlowDAOStateDTO | null>(null);
   const [auditMarkdown, setAuditMarkdown] = useState<string>(initialSandbox.auditMarkdown);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
@@ -72,11 +77,17 @@ export default function FlowrailApp() {
     if (mode !== "live" || !ONYX_CONFIG.flowrailPkgPath) return;
     setLoading(true);
     try {
-      const data = await fetchLiveProtocolData(ONYX_CONFIG.rpcUrl, ONYX_CONFIG.flowrailPkgPath);
+      const [data, dao] = await Promise.all([
+        fetchLiveProtocolData(ONYX_CONFIG.rpcUrl, ONYX_CONFIG.flowrailPkgPath),
+        ONYX_CONFIG.flowdaoPkgPath
+          ? fetchLiveDAOState(ONYX_CONFIG.rpcUrl, ONYX_CONFIG.flowdaoPkgPath)
+          : Promise.resolve(null),
+      ]);
       setStats(data.stats);
       setStreams(data.streams);
       setCalendars(data.calendars);
       setAuditMarkdown(data.auditMarkdown);
+      setDaoState(dao);
     } catch (e) {
       setWalletErr(e instanceof Error ? e.message : "Failed to query Onyx RPC");
     } finally {
@@ -94,6 +105,25 @@ export default function FlowrailApp() {
       setStats(sb.stats);
       setStreams(sb.streams);
       setAuditMarkdown(sb.auditMarkdown);
+      setDaoState({
+        daoPkgPath: "gno.land/r/sandbox/flowdao",
+        treasuryAddr: "g1d9h8vhmnv4hxgetjtas47h6lta047h6luvsmlf",
+        treasuryBalanceUgnot: "5000000",
+        members: 3,
+        quorum: 1,
+        proposals: [
+          {
+            id: 1,
+            memo: "FlowDAO Core Contributor Grant — Cross-Realm Banker",
+            recipient: "g1d9h8vhmjv4...",
+            amountUgnot: "1000000",
+            votes: "1/1",
+            status: "Executed",
+            streamId: 1,
+          },
+        ],
+        rawMarkdown: "",
+      });
     }
   }, [mode, refreshLive]);
 
@@ -357,7 +387,8 @@ export default function FlowrailApp() {
   };
 
   const handleCreateStream = async (p: CreateStreamPayload) => {
-    const start = Math.floor(Date.now() / 1000);
+    // Anchor to live onyx-1 chainNow to eliminate browser clock drift
+    const start = mode === "live" && stats.chainNow > 0 ? stats.chainNow : Math.floor(Date.now() / 1000);
     const end = start + p.durationSec;
     const isNative = p.assetKey === "ugnot";
 
@@ -506,7 +537,7 @@ export default function FlowrailApp() {
   };
 
   const handleBatchPayroll = async (p: BatchPayrollPayload) => {
-    const start = Math.floor(Date.now() / 1000);
+    const start = mode === "live" && stats.chainNow > 0 ? stats.chainNow : Math.floor(Date.now() / 1000);
     const end = start + p.durationSec;
     const total = p.amountsRaw.reduce((acc, a) => acc + BigInt(a), 0n).toString();
     const isNative = p.assetKey === "ugnot";
@@ -595,6 +626,230 @@ export default function FlowrailApp() {
       ]);
       await refreshLive();
     }
+  };
+
+  const handleTopUp = async (id: number, addAmountRaw: string, isNative: boolean) => {
+    if (mode === "live") {
+      const caller = requireWallet();
+      const msgs: GnoCallMessage[] = [];
+      if (!isNative && ONYX_CONFIG.fusdPkgPath && stats.realmAddr) {
+        msgs.push({
+          type: "/vm.m_call",
+          value: { caller, send: "", pkg_path: ONYX_CONFIG.fusdPkgPath, func: "Approve", args: [stats.realmAddr, addAmountRaw] },
+        });
+      }
+      msgs.push({
+        type: "/vm.m_call",
+        value: {
+          caller,
+          send: isNative ? `${addAmountRaw}ugnot` : "",
+          pkg_path: ONYX_CONFIG.flowrailPkgPath,
+          func: "TopUp",
+          args: [String(id), addAmountRaw],
+        },
+      });
+      await broadcastAdena(msgs, "Flowrail TopUp");
+      await refreshLive();
+      return;
+    }
+    const add = BigInt(addAmountRaw);
+    setStreams((prev) => {
+      const next = prev.map((s) => {
+        if (s.id !== id) return s;
+        const dep = BigInt(s.deposit);
+        const dur = BigInt(s.end - s.start);
+        const extraDur = Number((dur * add) / dep);
+        return {
+          ...s,
+          deposit: (dep + add).toString(),
+          remainingLocked: (BigInt(s.remainingLocked) + add).toString(),
+          end: s.end + extraDur,
+          effectiveEnd: s.effectiveEnd + extraDur,
+        };
+      });
+      syncSandboxStats(next);
+      return next;
+    });
+  };
+
+  const handleSetCancelDeadline = async (id: number, deadlineUnix: number) => {
+    if (mode === "live") {
+      const caller = requireWallet();
+      await broadcastAdena(
+        [
+          {
+            type: "/vm.m_call",
+            value: {
+              caller,
+              send: "",
+              pkg_path: ONYX_CONFIG.flowrailPkgPath,
+              func: "SetCancelDeadline",
+              args: [String(id), String(deadlineUnix)],
+            },
+          },
+        ],
+        "Flowrail SetCancelDeadline"
+      );
+      await refreshLive();
+      return;
+    }
+    setStreams((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, cancelDeadline: deadlineUnix } : s))
+    );
+  };
+
+  const handleTransferRecipient = async (id: number, newRecipient: string) => {
+    if (mode === "live") {
+      const caller = requireWallet();
+      await broadcastAdena(
+        [
+          {
+            type: "/vm.m_call",
+            value: {
+              caller,
+              send: "",
+              pkg_path: ONYX_CONFIG.flowrailPkgPath,
+              func: "TransferRecipient",
+              args: [String(id), newRecipient],
+            },
+          },
+        ],
+        "Flowrail TransferRecipient"
+      );
+      await refreshLive();
+      return;
+    }
+    setStreams((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, recipient: newRecipient } : s))
+    );
+  };
+
+  const handleFundTreasury = async (amountUgnot: string) => {
+    if (mode === "live") {
+      const caller = requireWallet();
+      if (!ONYX_CONFIG.flowdaoPkgPath) throw new Error("FlowDAO package path not configured");
+      await broadcastAdena(
+        [
+          {
+            type: "/vm.m_call",
+            value: {
+              caller,
+              send: `${amountUgnot}ugnot`,
+              pkg_path: ONYX_CONFIG.flowdaoPkgPath,
+              func: "FundTreasury",
+              args: [],
+            },
+          },
+        ],
+        "FlowDAO FundTreasury"
+      );
+      await refreshLive();
+      return;
+    }
+    setDaoState((prev) =>
+      prev
+        ? { ...prev, treasuryBalanceUgnot: (BigInt(prev.treasuryBalanceUgnot) + BigInt(amountUgnot)).toString() }
+        : prev
+    );
+  };
+
+  const handleProposeDAOStream = async (p: DAOProposalFormPayload) => {
+    if (mode === "live") {
+      const caller = requireWallet();
+      if (!ONYX_CONFIG.flowdaoPkgPath) throw new Error("FlowDAO package path not configured");
+      await broadcastAdena(
+        [
+          {
+            type: "/vm.m_call",
+            value: {
+              caller,
+              send: "",
+              pkg_path: ONYX_CONFIG.flowdaoPkgPath,
+              func: "ProposeStream",
+              args: [
+                p.recipient,
+                p.amountUgnot,
+                String(p.durationSec),
+                String(p.cancelable),
+                String(p.cancelWindowSec),
+                p.memo,
+              ],
+            },
+          },
+        ],
+        "FlowDAO ProposeStream"
+      );
+      await refreshLive();
+      return;
+    }
+    setDaoState((prev) => {
+      if (!prev) return prev;
+      const nextId = prev.proposals.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+      return {
+        ...prev,
+        proposals: [
+          {
+            id: nextId,
+            memo: p.memo,
+            recipient: shortAddr(p.recipient),
+            amountUgnot: p.amountUgnot,
+            votes: `1/${prev.quorum}`,
+            status: "Pending",
+            streamId: 0,
+          },
+          ...prev.proposals,
+        ],
+      };
+    });
+  };
+
+  const handleVoteDAO = async (proposalId: number) => {
+    if (mode === "live") {
+      const caller = requireWallet();
+      await broadcastAdena(
+        [
+          {
+            type: "/vm.m_call",
+            value: { caller, send: "", pkg_path: ONYX_CONFIG.flowdaoPkgPath, func: "Vote", args: [String(proposalId)] },
+          },
+        ],
+        "FlowDAO Vote"
+      );
+      await refreshLive();
+    }
+  };
+
+  const handleExecuteDAO = async (proposalId: number) => {
+    if (mode === "live") {
+      const caller = requireWallet();
+      await broadcastAdena(
+        [
+          {
+            type: "/vm.m_call",
+            value: {
+              caller,
+              send: "",
+              pkg_path: ONYX_CONFIG.flowdaoPkgPath,
+              func: "ExecuteProposal",
+              args: [String(proposalId)],
+            },
+          },
+        ],
+        "FlowDAO ExecuteProposal"
+      );
+      await refreshLive();
+      return;
+    }
+    setDaoState((prev) =>
+      prev
+        ? {
+            ...prev,
+            proposals: prev.proposals.map((pr) =>
+              pr.id === proposalId ? { ...pr, status: "Executed", streamId: 1 } : pr
+            ),
+          }
+        : prev
+    );
   };
 
   const filteredStreams = useMemo(() => {
@@ -735,7 +990,8 @@ export default function FlowrailApp() {
                 { id: "explorer", label: "Live Streams", icon: Activity },
                 { id: "create", label: "Curve Studio", icon: Sparkles },
                 { id: "batch", label: "DAO Batch Payroll", icon: Users },
-                { id: "audit", label: "Solvency Audit & Faucet", icon: ShieldCheck },
+                { id: "dao", label: "FlowDAO Treasury", icon: Landmark },
+                { id: "audit", label: "Audit & Unlock Calendar", icon: ShieldCheck },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -809,6 +1065,11 @@ export default function FlowrailApp() {
                         >
                           {s.statusName}
                         </span>
+                        {daoState?.treasuryAddr && s.sender === daoState.treasuryAddr && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300 border border-violet-500/30">
+                            <Landmark className="h-3 w-3" /> FlowDAO
+                          </span>
+                        )}
                         {s.parentId > 0 && (
                           <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300">
                             <GitBranch className="h-3 w-3" /> from #{s.parentId}
@@ -858,6 +1119,20 @@ export default function FlowrailApp() {
 
         {tab === "create" && <CreateStreamPanel nowSec={Math.floor(nowSec)} onSubmit={handleCreateStream} />}
         {tab === "batch" && <BatchPayrollPanel onSubmit={handleBatchPayroll} />}
+        {tab === "dao" && (
+          <FlowDAOPanel
+            daoState={daoState}
+            isLiveMode={mode === "live"}
+            onFundTreasury={handleFundTreasury}
+            onProposeStream={handleProposeDAOStream}
+            onVoteProposal={handleVoteDAO}
+            onExecuteProposal={handleExecuteDAO}
+            onOpenStream={(streamId) => {
+              setTab("explorer");
+              setSelectedId(streamId);
+            }}
+          />
+        )}
         {tab === "audit" && (
           <AuditPanel
             stats={stats}
@@ -874,6 +1149,7 @@ export default function FlowrailApp() {
           stream={selectedStream}
           nowSec={nowSec}
           isLiveMode={mode === "live"}
+          daoTreasuryAddr={daoState?.treasuryAddr}
           onClose={() => setSelectedId(null)}
           onWithdraw={handleWithdraw}
           onWithdrawFor={handleWithdrawFor}
@@ -882,6 +1158,9 @@ export default function FlowrailApp() {
           onCancel={handleCancel}
           onApproveMilestone={handleApproveMilestone}
           onSplit={handleSplit}
+          onTopUp={handleTopUp}
+          onSetCancelDeadline={handleSetCancelDeadline}
+          onTransferRecipient={handleTransferRecipient}
         />
       )}
     </div>

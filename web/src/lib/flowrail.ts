@@ -301,20 +301,138 @@ export async function connectAdena(): Promise<{ address: string; coins: string }
   return { address: acct.data.address, coins: acct.data.coins || "" };
 }
 
+export interface FlowDAOProposalDTO {
+  id: number;
+  memo: string;
+  recipient: string;
+  amountUgnot: string;
+  votes: string;
+  status: string;
+  streamId: number;
+}
+
+export interface FlowDAOStateDTO {
+  daoPkgPath: string;
+  treasuryAddr: string;
+  treasuryBalanceUgnot: string;
+  members: number;
+  quorum: number;
+  proposals: FlowDAOProposalDTO[];
+  rawMarkdown: string;
+}
+
+export async function fetchLiveDAOState(rpcUrl: string, daoPkgPath: string): Promise<FlowDAOStateDTO | null> {
+  if (!daoPkgPath) return null;
+  try {
+    const md = await abciQuery(rpcUrl, "vm/qrender", `${daoPkgPath}:`);
+    const addrMatch = md.match(/DAO Treasury Address:\*\*\s*`([^`]+)`/);
+    const balMatch = md.match(/Live Treasury Balance:\*\*\s*`(\d+)\s*ugnot`/);
+    const memMatch = md.match(/Members:\*\*\s*`(\d+)`/);
+    const quoMatch = md.match(/Quorum:\*\*\s*`(\d+)`/);
+
+    const proposals: FlowDAOProposalDTO[] = [];
+    const lines = md.split("\n");
+    for (const line of lines) {
+      const m = line.match(/^\|\s*#(\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*(\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|/);
+      if (m) {
+        const streamMatch = m[7].match(/#(\d+)/);
+        proposals.push({
+          id: Number(m[1]),
+          memo: m[2].trim(),
+          recipient: m[3].trim(),
+          amountUgnot: m[4].trim(),
+          votes: m[5].trim(),
+          status: m[6].trim(),
+          streamId: streamMatch ? Number(streamMatch[1]) : 0,
+        });
+      }
+    }
+
+    return {
+      daoPkgPath,
+      treasuryAddr: addrMatch ? addrMatch[1] : "",
+      treasuryBalanceUgnot: balMatch ? balMatch[1] : "0",
+      members: memMatch ? Number(memMatch[1]) : 1,
+      quorum: quoMatch ? Number(quoMatch[1]) : 1,
+      proposals,
+      rawMarkdown: md,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function estimateTxGasAndDeposits(messages: GnoCallMessage[]): {
+  messages: GnoCallMessage[];
+  gasWanted: number;
+  gasFee: number;
+} {
+  let totalGas = 0;
+  const hydrated = messages.map((m) => {
+    const fn = m.value.func;
+    let msgGas = 15_000_000;
+    let maxDep = "500000ugnot";
+
+    if (fn === "BatchCreateLinear") {
+      const count = Math.max(1, (m.value.args[0] || "").split(",").filter(Boolean).length);
+      msgGas = 10_000_000 + count * 12_000_000;
+      maxDep = `${Math.min(15_000_000, 1_500_000 + count * 1_100_000)}ugnot`;
+    } else if (fn === "CreateTranche") {
+      msgGas = 32_000_000;
+      maxDep = "2500000ugnot";
+    } else if (fn === "CreateLinear" || fn === "CreateCliff" || fn === "CreateExponential") {
+      msgGas = 25_000_000;
+      maxDep = "2500000ugnot";
+    } else if (fn === "SplitStream") {
+      msgGas = 28_000_000;
+      maxDep = "2500000ugnot";
+    } else if (fn === "ExecuteProposal") {
+      msgGas = 26_000_000;
+      maxDep = "2000000ugnot";
+    } else if (fn === "WithdrawMax" || fn === "WithdrawFor" || fn === "Withdraw" || fn === "Cancel") {
+      msgGas = 20_000_000;
+      maxDep = "500000ugnot";
+    } else if (fn === "Approve" || fn === "Faucet" || fn === "FundTreasury") {
+      msgGas = 10_000_000;
+      maxDep = "350000ugnot";
+    } else if (
+      fn === "Pause" ||
+      fn === "Resume" ||
+      fn === "SetCancelDeadline" ||
+      fn === "ApproveMilestone" ||
+      fn === "TransferRecipient" ||
+      fn === "TopUp" ||
+      fn === "ProposeStream" ||
+      fn === "Vote"
+    ) {
+      msgGas = 14_000_000;
+      maxDep = "500000ugnot";
+    }
+
+    totalGas += msgGas;
+    return {
+      ...m,
+      value: {
+        max_deposit: maxDep,
+        ...m.value,
+      },
+    };
+  });
+
+  const gasWanted = Math.max(12_000_000, totalGas);
+  // onyx-1 block gas price = 1 ugnot / 1000 gas + 25% safety headroom (floor 0.025 GNOT)
+  const gasFee = Math.max(25_000, Math.ceil((gasWanted / 1000) * 1.25));
+  return { messages: hydrated, gasWanted, gasFee };
+}
+
 export async function broadcastAdena(messages: GnoCallMessage[], memo = "Flowrail"): Promise<string> {
   const w = window as AdenaWindow;
   if (!w.adena) throw new Error("Adena wallet not connected");
-  const hydrated = messages.map((m) => ({
-    ...m,
-    value: {
-      max_deposit: "5000000ugnot",
-      ...m.value,
-    },
-  }));
+  const { messages: hydrated, gasWanted, gasFee } = estimateTxGasAndDeposits(messages);
   const res = await w.adena.DoContract({
     messages: hydrated,
-    gasFee: 1500000,
-    gasWanted: 35000000,
+    gasFee,
+    gasWanted,
     memo,
   });
   if (res.code !== 0) {

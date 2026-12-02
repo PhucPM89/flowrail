@@ -273,3 +273,226 @@ export function buildFusdFaucetMsg(
     },
   };
 }
+
+export function buildSetCancelDeadlineMsg(
+  caller: string,
+  pkgPath: string,
+  streamId: number,
+  deadlineUnix: number
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: "",
+      pkg_path: pkgPath,
+      func: "SetCancelDeadline",
+      args: [String(streamId), String(deadlineUnix)],
+    },
+  };
+}
+
+export function buildTopUpMsg(
+  caller: string,
+  pkgPath: string,
+  streamId: number,
+  addAmount: string,
+  isNative: boolean
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: isNative ? `${addAmount}ugnot` : "",
+      pkg_path: pkgPath,
+      func: "TopUp",
+      args: [String(streamId), addAmount],
+    },
+  };
+}
+
+export function buildTransferRecipientMsg(
+  caller: string,
+  pkgPath: string,
+  streamId: number,
+  newRecipient: string
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: "",
+      pkg_path: pkgPath,
+      func: "TransferRecipient",
+      args: [String(streamId), newRecipient],
+    },
+  };
+}
+
+// ---- FlowDAO Cross-Realm Governance Tx Builders ----
+
+export function buildDAOFundTreasuryMsg(
+  caller: string,
+  daoPkgPath: string,
+  amountUgnot: string
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: `${amountUgnot}ugnot`,
+      pkg_path: daoPkgPath,
+      func: "FundTreasury",
+      args: [],
+    },
+  };
+}
+
+export function buildDAOProposeStreamMsg(params: {
+  caller: string;
+  daoPkgPath: string;
+  recipient: string;
+  amountUgnot: string;
+  durationSec: number;
+  cancelable: boolean;
+  cancelWindowSec: number;
+  memo: string;
+}): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller: params.caller,
+      send: "",
+      pkg_path: params.daoPkgPath,
+      func: "ProposeStream",
+      args: [
+        params.recipient,
+        params.amountUgnot,
+        String(params.durationSec),
+        String(params.cancelable),
+        String(params.cancelWindowSec),
+        params.memo,
+      ],
+    },
+  };
+}
+
+export function buildDAOVoteMsg(
+  caller: string,
+  daoPkgPath: string,
+  proposalId: number
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: "",
+      pkg_path: daoPkgPath,
+      func: "Vote",
+      args: [String(proposalId)],
+    },
+  };
+}
+
+export function buildDAOExecuteProposalMsg(
+  caller: string,
+  daoPkgPath: string,
+  proposalId: number
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: "",
+      pkg_path: daoPkgPath,
+      func: "ExecuteProposal",
+      args: [String(proposalId)],
+    },
+  };
+}
+
+export function buildDAOCancelStreamMsg(
+  caller: string,
+  daoPkgPath: string,
+  proposalId: number
+): GnoCallMessage {
+  return {
+    type: "/vm.m_call",
+    value: {
+      caller,
+      send: "",
+      pkg_path: daoPkgPath,
+      func: "CancelDAOStream",
+      args: [String(proposalId)],
+    },
+  };
+}
+
+/**
+ * Dynamically computes per-message storage deposit ceilings (`max_deposit`),
+ * `gasWanted`, and realistic `onyx-1` `gasFee` (block gas price: 1 ugnot / 1,000 gas,
+ * plus 25% safety headroom) so users are never overcharged or falsely rejected
+ * by excessive static deposits.
+ */
+export function estimateTxGasAndDeposits(messages: GnoCallMessage[]): {
+  messages: GnoCallMessage[];
+  gasWanted: number;
+  gasFee: number;
+} {
+  let totalGas = 0;
+  const hydrated = messages.map((m) => {
+    const fn = m.value.func;
+    let msgGas = 15_000_000;
+    let maxDep = "500000ugnot"; // 0.5 GNOT default for mutations/withdrawals/votes
+
+    if (fn === "BatchCreateLinear") {
+      const count = Math.max(1, (m.value.args[0] || "").split(",").filter(Boolean).length);
+      msgGas = 10_000_000 + count * 12_000_000;
+      maxDep = `${Math.min(15_000_000, 1_500_000 + count * 1_100_000)}ugnot`;
+    } else if (fn === "CreateTranche") {
+      msgGas = 32_000_000;
+      maxDep = "2500000ugnot";
+    } else if (fn === "CreateLinear" || fn === "CreateCliff" || fn === "CreateExponential") {
+      msgGas = 25_000_000;
+      maxDep = "2500000ugnot";
+    } else if (fn === "SplitStream") {
+      msgGas = 28_000_000;
+      maxDep = "2500000ugnot";
+    } else if (fn === "ExecuteProposal") {
+      msgGas = 26_000_000;
+      maxDep = "2000000ugnot";
+    } else if (fn === "WithdrawMax" || fn === "WithdrawFor" || fn === "Withdraw" || fn === "Cancel") {
+      msgGas = 20_000_000;
+      maxDep = "500000ugnot";
+    } else if (fn === "Approve" || fn === "Faucet" || fn === "FundTreasury") {
+      msgGas = 10_000_000;
+      maxDep = "350000ugnot";
+    } else if (
+      fn === "Pause" ||
+      fn === "Resume" ||
+      fn === "SetCancelDeadline" ||
+      fn === "ApproveMilestone" ||
+      fn === "TransferRecipient" ||
+      fn === "ProposeStream" ||
+      fn === "Vote"
+    ) {
+      msgGas = 14_000_000;
+      maxDep = "500000ugnot";
+    }
+
+    totalGas += msgGas;
+    return {
+      ...m,
+      value: {
+        max_deposit: maxDep,
+        ...m.value,
+      },
+    };
+  });
+
+  const gasWanted = Math.max(12_000_000, totalGas);
+  // onyx-1 min block gas price = 1 ugnot / 1000 gas -> add 25% headroom, floor at 25,000 ugnot (0.025 GNOT)
+  const gasFee = Math.max(25_000, Math.ceil((gasWanted / 1000) * 1.25));
+
+  return { messages: hydrated, gasWanted, gasFee };
+}

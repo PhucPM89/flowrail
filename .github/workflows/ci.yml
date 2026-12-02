@@ -1,0 +1,36 @@
+name: Flowrail CI & Live Onyx Parity Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  sdk-and-web:
+    name: SDK Tests, Web Build & Live Onyx Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install & Test @flowrail/sdk
+        working-directory: sdk
+        run: |
+          npm ci
+          npm test
+
+      - name: Install & Build Flowrail Web App
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run Live Onyx-1 On-Chain Solvency & Bitwise Parity Audit
+        run: node scripts/audit-live-onyx.mjs
