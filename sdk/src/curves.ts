@@ -26,7 +26,7 @@ export function vestedAtBigInt(stream: StreamDTO, nowSec: number): bigint {
   if (stream.pausedAt > 0 && t > stream.pausedAt) {
     t = stream.pausedAt;
   }
-  const eff = BigInt(t - stream.totalPaused);
+  const eff = BigInt(Math.floor(t) - stream.totalPaused);
   const start = BigInt(stream.start);
   const end = BigInt(stream.end);
 

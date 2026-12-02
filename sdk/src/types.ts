@@ -23,6 +23,7 @@ export interface TrancheDTO {
   amount: string;
   requireApproval: boolean;
   approved: boolean;
+  approvalVotes?: number;
 }
 
 export interface StreamDTO {
@@ -60,8 +61,11 @@ export interface StreamDTO {
   cancelDeadline?: number;
   pausable: boolean;
   transferable: boolean;
+  disableExternalCrank?: boolean;
   createdAt: number;
   canceledAt: number;
+  committeeThreshold?: number;
+  committeeMembers?: string[];
   memo: string;
   tranches: TrancheDTO[];
   chainNow: number;

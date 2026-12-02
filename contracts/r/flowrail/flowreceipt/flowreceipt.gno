@@ -198,6 +198,28 @@ func IsCollateralGrade(streamID uint64) bool {
 	return true
 }
 
+// EstimateCollateralNPV computes the deterministic on-chain Net Present Value of
+// a wrapped AAA Receipt NFT at annual discount rate `discountBps` (e.g. 1000 = 10% APR)
+// using pure integer fixed-point math (`flowcurve.DiscountedNPV`, zero floats).
+// Returns a zero quote if the stream does not pass all 5 `IsCollateralGrade` invariants.
+func EstimateCollateralNPV(streamID uint64, discountBps int64) flowcurve.NPVQuote {
+	if !IsCollateralGrade(streamID) {
+		return flowcurve.NPVQuote{}
+	}
+	s := flowrail.GetStream(streamID)
+	return flowcurve.DiscountedNPV(s.Spec, time.Now().Unix(), s.Withdrawn, discountBps)
+}
+
+// EstimateCollateralNPVJSON returns the on-chain NPV bond valuation as deterministic JSON.
+func EstimateCollateralNPVJSON(streamID uint64, discountBps int64) string {
+	q := EstimateCollateralNPV(streamID, discountBps)
+	return ufmt.Sprintf(
+		`{"streamId":%d,"collateralGrade":%t,"discountBps":%d,"remainingLocked":"%d","claimableNow":"%d","futureCashflow":"%d","futureNpv":"%d","totalNpv":"%d","haircutBps":%d}`,
+		streamID, IsCollateralGrade(streamID), discountBps,
+		q.RemainingLocked, q.ClaimableNow, q.FutureCashflow, q.FutureNPV, q.TotalNPV, q.HaircutBps,
+	)
+}
+
 // ---- Standard GRC721 Entrypoints (Marketplace & DeFi Compatible) ----
 
 func OwnerOf(tid grc721.TokenID) address {
@@ -255,15 +277,18 @@ func Render(_ string) string {
 	now := time.Now().Unix()
 	flowrailWebPath := "/" + strings.TrimPrefix(flowrail.RealmPkgPath(), "gno.land/")
 	tbl := mdtable.Table{
-		Headers: []string{"Token / Stream", "Asset", "Collateral Grade", "Owner", "Remaining Locked", "Claimable Now", "Actions"},
+		Headers: []string{"Token / Stream", "Asset", "Collateral Grade", "Owner", "Remaining Locked", "NPV @ 10% APR", "Claimable Now", "Actions"},
 	}
 	wrappedIDs.ReverseIterate("", "", func(_ string, val any) bool {
 		sid := val.(uint64)
 		s := flowrail.GetStream(sid)
 		owner, _ := token.OwnerOf(tokenIDFor(sid))
 		grade := "REVOCABLE"
+		npvLabel := "N/A (Non-AAA)"
 		if IsCollateralGrade(sid) {
 			grade = "AAA IRREVOCABLE"
+			q := EstimateCollateralNPV(sid, 1000)
+			npvLabel = ufmt.Sprintf("%d (-%d.%02d%%)", q.TotalNPV, q.HaircutBps/100, q.HaircutBps%100)
 		}
 		idStr := strconv.FormatUint(sid, 10)
 		claimURL := txlink.NewLink("ClaimToOwner").AddArgs("streamID", idStr).URL()
@@ -274,6 +299,7 @@ func Render(_ string) string {
 			grade,
 			owner.String()[:12] + "...",
 			strconv.FormatInt(s.RemainingLocked(), 10),
+			npvLabel,
 			strconv.FormatInt(s.WithdrawableAt(now), 10),
 			ufmt.Sprintf("[Claim](%s) · [Unwrap](%s)", claimURL, unwrapURL),
 		})

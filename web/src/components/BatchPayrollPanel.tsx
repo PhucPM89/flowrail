@@ -44,7 +44,8 @@ export function BatchPayrollPanel({ onSubmit }: BatchPayrollPanelProps) {
       });
     }
     const total = rows.reduce((acc, r) => acc + r.amountRaw, 0n);
-    return { rows, total, allValid: rows.length > 0 && rows.every((r) => r.valid) };
+    const exceedsMax = rows.length > 50;
+    return { rows, total, exceedsMax, allValid: rows.length > 0 && !exceedsMax && rows.every((r) => r.valid) };
   }, [csv]);
 
   const symbol = assetChoice === "ugnot" ? "GNOT" : "FUSD";
@@ -150,7 +151,11 @@ export function BatchPayrollPanel({ onSubmit }: BatchPayrollPanelProps) {
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
           >
             <Send className="h-4 w-4" />
-            {busy ? "Deploying Batch..." : `Deploy ${parsed.rows.length} Streams (${formatAmount(parsed.total, 6, 2)} ${symbol})`}
+            {busy
+              ? "Deploying Batch..."
+              : parsed.exceedsMax
+                ? `Too Many Rows (${parsed.rows.length} / 50 Max)`
+                : `Deploy ${parsed.rows.length} Streams (${formatAmount(parsed.total, 6, 2)} ${symbol})`}
           </button>
           {msg && (
             <span className="inline-flex items-center gap-1.5 text-xs font-mono text-emerald-300">

@@ -48,7 +48,7 @@ Every state-mutating entrypoint preserves four strict invariants verified in `O(
 
 ## 3. Verification Results
 
-Run the full GnoVM `v1.8.0` test suite (**25/25 PASS** across `flowcurve`, `flowusd`, `flowrail`, `flowdao`, and `flowreceipt`, including a 120-step stateful randomized invariant fuzzer) and `@flowrail/sdk` suite (**10/10 PASS**):
+Run the full GnoVM `v1.8.0` test suite (**28/28 PASS** across `flowcurve`, `flowusd`, `flowrail`, `flowdao`, and `flowreceipt`, including a 120-step stateful randomized invariant fuzzer, cross-realm typed Go `StreamReceiver` hook reentrancy tests, and integer NPV valuation tests) and `@flowrail/sdk` suite (**11/11 PASS**):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/test-gno.ps1

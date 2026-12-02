@@ -20,6 +20,7 @@ func resetState() {
 	epochRateDeltaIndex = avl.NewTree()
 	epochDiscreteIndex = avl.NewTree()
 	assetAudits = avl.NewTree()
+	receiverHooks = avl.NewTree()
 	statusCounts = [5]uint64{}
 	nextStreamID = 0
 	reentrancyLock = false
@@ -424,5 +425,20 @@ func TestAuditAdversarialEdgeCases(cur realm, t *testing.T) {
 	page := ListUserStreamsPageJSON(bob, "recipient", 0, 1)
 	if !strings.HasPrefix(page, "[{") || !strings.HasSuffix(page, "}]") {
 		t.Fatalf("unexpected paginated user streams JSON: %s", page)
+	}
+}
+
+func TestEOACannotRegisterReceiverHook(cur realm, t *testing.T) {
+	resetState()
+	sender := testutils.TestAddress("hook_sender")
+	setTime(1_796_000_000)
+
+	// EOA cannot register a receiver hook (strictly restricted to code realms)
+	simulateUserSend(sender, 0)
+	assertPanics(t, "EOA register hook", func() {
+		RegisterReceiverHook(cross(cur), StreamReceiverFunc(func(cur realm, sid uint64, asset string, amt int64) {}))
+	})
+	if HasReceiverHook(sender) {
+		t.Fatalf("EOA must never be registered as receiver hook")
 	}
 }

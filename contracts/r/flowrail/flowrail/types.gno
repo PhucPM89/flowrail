@@ -30,6 +30,22 @@ type TrancheVotes struct {
 	Voters []address
 }
 
+// StreamReceiver is a strongly-typed Gno v1.8.0 composable receiver hook.
+// Any DeFi realm (Auto-DCA AMM, Self-Repaying Loan, Yield Splitter, Treasury Router)
+// can register itself via RegisterReceiverHook to react atomically whenever a stream
+// settles funds into its address — with zero ABI encoding and full CEI + reentrancy protection.
+type StreamReceiver interface {
+	OnStreamWithdraw(cur realm, streamID uint64, assetKey string, amount int64)
+}
+
+// StreamReceiverFunc is a Go http.HandlerFunc-style adapter allowing any realm
+// to register a crossing function directly as a StreamReceiver hook.
+type StreamReceiverFunc func(cur realm, streamID uint64, assetKey string, amount int64)
+
+func (f StreamReceiverFunc) OnStreamWithdraw(cur realm, streamID uint64, assetKey string, amount int64) {
+	f(cross(cur), streamID, assetKey, amount)
+}
+
 // Status represents the lifecycle state of a payment stream.
 type Status uint8
 

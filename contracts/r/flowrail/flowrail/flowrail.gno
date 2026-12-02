@@ -354,6 +354,44 @@ func RealmPkgPath() string {
 	return realmPkgPath
 }
 
+// RegisterReceiverHook registers a strongly-typed Go `StreamReceiver` callback
+// bound strictly to the calling code realm's own address (`cur.Previous().Address()`).
+// Whenever funds are settled into that realm via Withdraw/WithdrawMax/WithdrawFor/WithdrawTo,
+// Flowrail invokes `hook.OnStreamWithdraw` atomically after CEI state updates and fund delivery
+// (with `reentrancyLock` active to block reentrant mutations).
+func RegisterReceiverHook(cur realm, hook StreamReceiver) {
+	enterGuard()
+	defer exitGuard()
+
+	if cur.Previous().PkgPath() == "" {
+		panic("flowrail: RegisterReceiverHook requires a code realm caller")
+	}
+	if hook == nil {
+		panic("flowrail: receiver hook cannot be nil")
+	}
+	caller := cur.Previous().Address()
+	receiverHooks.Set(caller.String(), hook)
+	chain.Emit("ReceiverHookRegistered", "realm", caller.String(), "pkg_path", cur.Previous().PkgPath())
+}
+
+// UnregisterReceiverHook removes the calling code realm's registered StreamReceiver hook.
+func UnregisterReceiverHook(cur realm) {
+	enterGuard()
+	defer exitGuard()
+
+	if cur.Previous().PkgPath() == "" {
+		panic("flowrail: UnregisterReceiverHook requires a code realm caller")
+	}
+	caller := cur.Previous().Address()
+	receiverHooks.Remove(caller.String())
+	chain.Emit("ReceiverHookUnregistered", "realm", caller.String())
+}
+
+// HasReceiverHook returns true if `addr` has an active composable StreamReceiver hook.
+func HasReceiverHook(addr address) bool {
+	return receiverHooks.Get(addr.String()) != nil
+}
+
 // CreateCliffFromRealm allows an on-chain Gno DAO or Treasury Realm to open a
 // native ugnot Cliff+Linear vesting stream via canonical Banker capability.
 func CreateCliffFromRealm(
@@ -705,6 +743,12 @@ func withdrawInternal(id uint64, amount int64, to address, requireRecipient bool
 	audit.ActiveLocked -= amount
 
 	pushFunds(s.AssetKey, dest, amount, rlm)
+
+	// Invoke strongly-typed Go StreamReceiver hook if destination realm registered one
+	// (reentrancyLock remains held, blocking any reentrant callback attacks).
+	if hv := receiverHooks.Get(dest.String()); hv != nil {
+		hv.(StreamReceiver).OnStreamWithdraw(cross(rlm), s.ID, s.AssetKey, amount)
+	}
 
 	chain.Emit(
 		"Withdrawn",

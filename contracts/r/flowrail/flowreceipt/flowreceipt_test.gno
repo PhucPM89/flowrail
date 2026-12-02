@@ -54,6 +54,14 @@ func TestGRC721StreamReceiptLifecycle(cur realm, t *testing.T) {
 	if !IsCollateralGrade(sid) {
 		t.Fatalf("expected irrevocable active stream to be AAA collateral grade")
 	}
+	// Verify deterministic on-chain NPV cashflow bond pricing on AAA Receipt NFT
+	qNpv := EstimateCollateralNPV(sid, 1000)
+	if qNpv.RemainingLocked != 4_000_000 || qNpv.TotalNPV <= 0 || qNpv.TotalNPV > 4_000_000 {
+		t.Fatalf("unexpected AAA receipt NPV quote: %+v", qNpv)
+	}
+	if npvJSON := EstimateCollateralNPVJSON(sid, 1000); !strings.Contains(npvJSON, `"collateralGrade":true`) || !strings.Contains(npvJSON, `"totalNpv"`) {
+		t.Fatalf("unexpected NPV JSON: %s", npvJSON)
+	}
 
 	// 4. Alice transfers GRC721 Receipt NFT #sid to Bob (marketplace sale or lending collateral).
 	setUser(alice, 0, t0+250)
@@ -132,6 +140,9 @@ func TestGRC721StreamReceiptLifecycle(cur realm, t *testing.T) {
 	Wrap(cross(cur), sidPausable)
 	if IsCollateralGrade(sidPausable) {
 		t.Fatalf("CRITICAL: Pausable stream falsely marked AAA collateral grade!")
+	}
+	if qBad := EstimateCollateralNPV(sidPausable, 1000); qBad.TotalNPV != 0 {
+		t.Fatalf("non-AAA pausable stream must return 0 collateral NPV, got %+v", qBad)
 	}
 	// 9c) Irrevocable CurveTranche with unapproved gated milestone MUST NOT be collateral grade until approved!
 	setUser(sender, 2_000_000, t0+2000)

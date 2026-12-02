@@ -16,6 +16,7 @@ var (
 	epochRateDeltaIndex = avl.NewTree() // assetKey+"#"+paddedDay -> int64 (O(1) slope-delta daily continuous rate)
 	epochDiscreteIndex  = avl.NewTree() // assetKey+"@"+paddedDay -> int64 (O(1) discrete cliff/tranche/residual unlock mass)
 	assetAudits         = avl.NewTree() // assetKey -> *AssetAudit
+	receiverHooks       = avl.NewTree() // realmAddr -> StreamReceiver (typed Go receiver hooks)
 	statusCounts        [5]uint64       // O(1) incremental counts indexed by Status
 	nextStreamID        uint64
 	reentrancyLock      bool

@@ -252,3 +252,51 @@ func TestRenderASCII(t *testing.T) {
 		t.Fatalf("unexpected chart output:\n%s", chart)
 	}
 }
+
+func TestDiscountedNPVAcrossCurves(t *testing.T) {
+	const yr = int64(365 * 86400)
+	t0 := int64(1_700_000_000)
+
+	// 1. 0% discount -> TotalNPV strictly equals RemainingLocked, 0 haircut
+	linSpec := CurveSpec{Kind: CurveLinear, Deposit: 10_000_000, Start: t0, End: t0 + yr}
+	q0 := DiscountedNPV(linSpec, t0, 0, 0)
+	if q0.TotalNPV != 10_000_000 || q0.HaircutBps != 0 {
+		t.Fatalf("0%% discount must preserve exact principal, got %+v", q0)
+	}
+
+	// 2. 1-year Linear @ 10% APR -> midpoint ~0.5yr => NPV ~95.2% (haircut ~450-500 bps)
+	qLin := DiscountedNPV(linSpec, t0, 0, 1000)
+	if qLin.TotalNPV >= 10_000_000 || qLin.TotalNPV < 9_400_000 || qLin.HaircutBps < 400 || qLin.HaircutBps > 600 {
+		t.Fatalf("unexpected 1y linear 10%% APR NPV: %+v", qLin)
+	}
+
+	// 3. Back-loaded Cubic (t^3) @ 10% APR MUST have strictly lower NPV (higher haircut)
+	//    than Linear of identical deposit & duration because cashflows arrive later!
+	expSpec := CurveSpec{Kind: CurveExponential, Deposit: 10_000_000, Start: t0, End: t0 + yr, Power: 3}
+	qExp := DiscountedNPV(expSpec, t0, 0, 1000)
+	if qExp.TotalNPV >= qLin.TotalNPV || qExp.HaircutBps <= qLin.HaircutBps {
+		t.Fatalf("expected back-loaded cubic NPV (%+v) < linear NPV (%+v)", qExp, qLin)
+	}
+
+	// 4. Mid-stream check: already-claimable portion receives 0% time haircut
+	qMid := DiscountedNPV(linSpec, t0+yr/2, 0, 1000)
+	if qMid.ClaimableNow != 5_000_000 || qMid.TotalNPV < qMid.ClaimableNow || qMid.TotalNPV >= qMid.RemainingLocked {
+		t.Fatalf("unexpected mid-stream NPV: %+v", qMid)
+	}
+
+	// 5. Tranche stream discounts each remaining tranche individually at its exact UnlockAt
+	trSpec := CurveSpec{
+		Kind:    CurveTranche,
+		Deposit: 10_000_000,
+		Start:   t0,
+		End:     t0 + yr,
+		Tranches: []Tranche{
+			{UnlockAt: t0 + yr/2, Amount: 4_000_000},
+			{UnlockAt: t0 + yr, Amount: 6_000_000},
+		},
+	}
+	qTr := DiscountedNPV(trSpec, t0, 0, 1000)
+	if qTr.TotalNPV >= 10_000_000 || qTr.TotalNPV < 9_100_000 {
+		t.Fatalf("unexpected tranche NPV: %+v", qTr)
+	}
+}

@@ -58,7 +58,7 @@ export function CreateStreamPanel({ nowSec, onSubmit }: CreateStreamPanelProps) 
 
   const amountRaw = useMemo(() => {
     const parsed = Number(amountDisplay);
-    if (!Number.isFinite(parsed) || parsed <= 0) return "1000000";
+    if (!Number.isFinite(parsed) || parsed <= 0) return "0";
     return String(Math.round(parsed * 1_000_000));
   }, [amountDisplay]);
 
@@ -88,7 +88,8 @@ export function CreateStreamPanel({ nowSec, onSubmit }: CreateStreamPanelProps) 
         unlockAt: start + Math.max(1, Math.round((durationSec * tr.offsetPct) / 100)),
         amount: amt.toString(),
         requireApproval: tr.requireApproval,
-        approved: !tr.requireApproval,
+        // Show full planned milestone staircase in Curve Studio preview (amber markers still denote gated tranches)
+        approved: true,
       };
     });
 
@@ -157,11 +158,20 @@ export function CreateStreamPanel({ nowSec, onSubmit }: CreateStreamPanelProps) 
       if (!/^g1[a-z0-9]{38}$/.test(cleanRec)) {
         throw new Error("Invalid Gno address: must be a 40-character bech32 g1... address.");
       }
+      if (BigInt(amountRaw) <= 0n) {
+        throw new Error("Deposit amount must be greater than 0.");
+      }
       if (curveKind === 2) {
-        for (let i = 1; i < tranches.length; i++) {
-          if (tranches[i].offsetPct <= tranches[i - 1].offsetPct) {
+        let prevTs = 0;
+        for (let i = 0; i < tranches.length; i++) {
+          if (i > 0 && tranches[i].offsetPct <= tranches[i - 1].offsetPct) {
             throw new Error("Milestone % time values must be strictly increasing.");
           }
+          const ts = Math.max(1, Math.round((durationSec * tranches[i].offsetPct) / 100));
+          if (ts <= prevTs) {
+            throw new Error("Milestone timestamps collide at this duration — increase duration or % spacing.");
+          }
+          prevTs = ts;
         }
       }
       await onSubmit({
@@ -435,7 +445,7 @@ export function CreateStreamPanel({ nowSec, onSubmit }: CreateStreamPanelProps) 
           )}
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={transferable} onChange={(e) => setTransferable(e.target.checked)} className="accent-emerald-500" />
-            Transferable & Splittable
+            {curveKind === 0 || curveKind === 1 ? "Transferable & Splittable" : "Transferable (GRC721 Wrap Eligible)"}
           </label>
         </div>
 

@@ -52,6 +52,7 @@ export default function FlowrailApp() {
   const [tab, setTab] = useState<TabId>("explorer");
   const [filter, setFilter] = useState<"all" | "active" | "mine">("all");
   const [nowSec, setNowSec] = useState<number>(FIXED_SSR_EPOCH);
+  const [clockOffsetSec, setClockOffsetSec] = useState<number>(0);
   const [walletAddr, setWalletAddr] = useState<string | null>(null);
   const [walletErr, setWalletErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -64,14 +65,14 @@ export default function FlowrailApp() {
   const [auditMarkdown, setAuditMarkdown] = useState<string>(initialSandbox.auditMarkdown);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
-  // Sync clock on mount & tick smoothly (5x/sec) for live streaming counters
+  // Sync clock on mount & tick smoothly (5x/sec) anchored to onyx-1 chainNow offset
   useEffect(() => {
-    setNowSec(Date.now() / 1000);
+    setNowSec(Date.now() / 1000 + clockOffsetSec);
     const id = setInterval(() => {
-      setNowSec(Date.now() / 1000);
+      setNowSec(Date.now() / 1000 + clockOffsetSec);
     }, 200);
     return () => clearInterval(id);
-  }, []);
+  }, [clockOffsetSec]);
 
   const refreshLive = useCallback(async () => {
     if (mode !== "live" || !ONYX_CONFIG.flowrailPkgPath) return;
@@ -83,6 +84,9 @@ export default function FlowrailApp() {
           ? fetchLiveDAOState(ONYX_CONFIG.rpcUrl, ONYX_CONFIG.flowdaoPkgPath)
           : Promise.resolve(null),
       ]);
+      if (data.stats.chainNow > 0) {
+        setClockOffsetSec(data.stats.chainNow - Date.now() / 1000);
+      }
       setStats(data.stats);
       setStreams(data.streams);
       setCalendars(data.calendars);
@@ -101,6 +105,7 @@ export default function FlowrailApp() {
       const poll = setInterval(refreshLive, 12000);
       return () => clearInterval(poll);
     } else {
+      setClockOffsetSec(0);
       const sb = createSandboxData(Math.floor(Date.now() / 1000));
       setStats(sb.stats);
       setStreams(sb.streams);
@@ -661,7 +666,8 @@ export default function FlowrailApp() {
         if (s.id !== id) return s;
         const dep = BigInt(s.deposit);
         const dur = BigInt(s.end - s.start);
-        const extraDur = Number((dur * add) / dep);
+        // Exact ceil(dur * add / dep) matching on-chain flowcurve.MulDivCeil
+        const extraDur = Number((dur * add + dep - 1n) / dep);
         return {
           ...s,
           deposit: (dep + add).toString(),
@@ -858,7 +864,10 @@ export default function FlowrailApp() {
   const filteredStreams = useMemo(() => {
     return streams.filter((s) => {
       if (filter === "active") return s.status === 0;
-      if (filter === "mine" && walletAddr) return s.sender === walletAddr || s.recipient === walletAddr;
+      if (filter === "mine") {
+        if (!walletAddr) return false;
+        return s.sender === walletAddr || s.recipient === walletAddr;
+      }
       return true;
     });
   }, [streams, filter, walletAddr]);
@@ -1035,6 +1044,23 @@ export default function FlowrailApp() {
         {/* Active Tab Content */}
         {tab === "explorer" && (
           <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {filteredStreams.length === 0 && (
+              <div className="md:col-span-2 rounded-2xl border border-slate-800 bg-[#0B1120] p-10 text-center space-y-3">
+                <p className="text-sm font-medium text-slate-300">
+                  {filter === "mine" && !walletAddr
+                    ? "Connect your Adena wallet to filter streams where you are Sender or Recipient."
+                    : "No streams match the current filter."}
+                </p>
+                {filter === "mine" && !walletAddr && (
+                  <button
+                    onClick={handleConnectWallet}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                  >
+                    <Wallet className="h-4 w-4" /> Connect Adena Wallet
+                  </button>
+                )}
+              </div>
+            )}
             {filteredStreams.map((s) => {
               const vested = vestedAtBigInt(s, nowSec);
               const withdrawable = withdrawableAtBigInt(s, nowSec);

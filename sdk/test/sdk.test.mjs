@@ -321,3 +321,9 @@ test("Phase 2 tx builders: M-of-N Committee, Multi-Asset GRC20 DAO & Atomic GRC7
   assert.equal(buildReceiptClaimToOwnerMsg("g1bob", "r/flowreceipt", 2).value.func, "ClaimToOwner");
   assert.equal(buildReceiptUnwrapMsg("g1bob", "r/flowreceipt", 2).value.func, "UnwrapStream");
 });
+
+test("vestedAtBigInt safely floors fractional 60fps browser timestamps (no BigInt RangeError)", () => {
+  const s = makeBaseStream({ deposit: "1000000", start: 1000, end: 2000 });
+  assert.equal(vestedAtBigInt(s, 1500.789), 500_000n);
+  assert.equal(withdrawableAtBigInt(s, 1500.789), 500_000n);
+});

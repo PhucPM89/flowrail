@@ -206,3 +206,66 @@ func TestSingleMemberCannotHijackQuorum(cur realm, t *testing.T) {
 		t.Fatalf("HIGH: expelled ex-member's phantom vote allowed ExecuteProposal!")
 	}
 }
+
+func TestCrossRealmTypedGoStreamReceiverHook(cur realm, t *testing.T) {
+	founder := testutils.TestAddress("hook_dao_founder")
+	patron := testutils.TestAddress("hook_dao_patron")
+	cranker := testutils.TestAddress("hook_dao_cranker")
+
+	members = avl.NewTree()
+	members.Set(founder.String(), true)
+	memberCount = 1
+	quorum = 1
+	streamedInCount = 0
+	streamedInTotal = 0
+	lastHookStream = 0
+	reenterBlocked = false
+
+	t0 := int64(1_796_000_000)
+	setUser := func(caller address, sendUgnot int64, ts int64) {
+		var coins chain.Coins
+		if sendUgnot > 0 {
+			coins = chain.Coins{chain.NewCoin("ugnot", sendUgnot)}
+			testing.IssueCoins(flowrail.RealmAddress(), coins)
+		}
+		ctx := testing.GetContext()
+		ctx.Time = time.Unix(ts, 0)
+		ctx.OriginCaller = caller
+		ctx.CurrentRealm = testing.NewUserRealm(caller)
+		ctx.OriginSend = coins
+		testing.SetContext(ctx)
+	}
+
+	// 1. FlowDAO registers its strongly-typed Go StreamReceiver hook on Flowrail!
+	setUser(founder, 0, t0)
+	EnableRevenueHook(cross(cur))
+	if !flowrail.HasReceiverHook(TreasuryAddress()) {
+		t.Fatalf("expected FlowDAO treasury to have registered StreamReceiver hook")
+	}
+
+	// 2. External patron opens a 2 GNOT protocol revenue stream directly into FlowDAO's treasury!
+	setUser(patron, 2_000_000, t0)
+	sid := flowrail.CreateLinear(cross(cur), TreasuryAddress(), flowrail.NativeDenom, 2_000_000, t0, t0+1000, true, false, true, "Protocol Fee Revenue -> FlowDAO")
+
+	// 3. Advance 50% (1 GNOT vested). Any permissionless cranker calls WithdrawFor(sid) ->
+	//    1 GNOT lands in FlowDAO treasury AND FlowDAO's OnStreamWithdraw hook executes atomically
+	//    while Flowrail's reentrancyLock blocks reentrant calls!
+	balBefore := TreasuryBalance()
+	setUser(cranker, 0, t0+500)
+	paid := flowrail.WithdrawFor(cross(cur), sid)
+	balAfter := TreasuryBalance()
+	cnt, tot, lastID := StreamedRevenueStats()
+	if paid != 1_000_000 || balAfter-balBefore != 1_000_000 || cnt != 1 || tot != 1_000_000 || lastID != sid {
+		t.Fatalf("unexpected cross-realm hook settlement: paid=%d balDelta=%d cnt=%d tot=%d lastID=%d", paid, balAfter-balBefore, cnt, tot, lastID)
+	}
+	if !reenterBlocked {
+		t.Fatalf("SECURITY: reentrant WithdrawFor inside cross-realm StreamReceiver hook was NOT blocked!")
+	}
+
+	// 4. Unregister cleanly
+	setUser(founder, 0, t0+600)
+	DisableRevenueHook(cross(cur))
+	if flowrail.HasReceiverHook(TreasuryAddress()) {
+		t.Fatalf("expected StreamReceiver hook removed after DisableRevenueHook")
+	}
+}

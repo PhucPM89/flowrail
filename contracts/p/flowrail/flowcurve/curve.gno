@@ -54,7 +54,22 @@ const (
 	fpScale int64 = 1_000_000_000
 	// MaxTranches bounds tranche count per stream to prevent gas/state bloat.
 	MaxTranches = 64
+	// secondsPerYear is the 365-day standard denominator for annual NPV discounting.
+	secondsPerYear int64 = 365 * 86400
+	// npvBpsScale is 100% in basis points (10,000 bps).
+	npvBpsScale int64 = 10_000
 )
+
+// NPVQuote represents the deterministic integer Net Present Value of a stream's
+// remaining cashflows at a given annual discount rate (discountBps, e.g. 1000 = 10% APR).
+type NPVQuote struct {
+	RemainingLocked int64 // Total remaining locked tokens in custody
+	ClaimableNow    int64 // Immediately withdrawable (0% time haircut)
+	FutureCashflow  int64 // Unvested future cashflows (RemainingLocked - ClaimableNow)
+	FutureNPV       int64 // Time-discounted present value of FutureCashflow
+	TotalNPV        int64 // ClaimableNow + FutureNPV (strictly <= RemainingLocked)
+	HaircutBps      int64 // Effective total discount haircut in basis points [0, 10000]
+}
 
 var (
 	ErrInvalidKind        = errors.New("flowcurve: invalid curve kind")
@@ -431,4 +446,159 @@ func RenderASCII(spec CurveSpec, now int64, width, height int) string {
 	}
 	b.WriteString("End")
 	return b.String()
+}
+
+// discountCashflow computes exact integer PV = floor(amount / (1 + r * dt / year))
+// using 128-bit MulDiv with zero floating-point operations.
+func discountCashflow(amount, dtSec, discountBps int64) int64 {
+	if amount <= 0 {
+		return 0
+	}
+	if dtSec <= 0 || discountBps <= 0 {
+		return amount
+	}
+	base := npvBpsScale * secondsPerYear // 3.1536e11 (safe int64)
+	// Clamp dtSec to 100 years to guarantee discountBps*dtSec never overflows int64
+	maxDt := int64(100) * secondsPerYear
+	if dtSec > maxDt {
+		dtSec = maxDt
+	}
+	denom := base + discountBps*dtSec
+	return MulDiv(amount, base, denom)
+}
+
+// DiscountedNPV computes the deterministic on-chain Net Present Value of a
+// stream's remaining cashflows at annual discount rate `discountBps` (0..10000).
+// Turns irrevocable vesting streams into instantaneously priceable amortizing bonds
+// for DeFi lending, factoring, and OTC pricing — strictly O(1) gas, zero floats.
+func DiscountedNPV(spec CurveSpec, now, withdrawn, discountBps int64) NPVQuote {
+	if withdrawn < 0 {
+		withdrawn = 0
+	}
+	rem := spec.Deposit - withdrawn
+	if rem <= 0 {
+		return NPVQuote{}
+	}
+	if discountBps < 0 {
+		discountBps = 0
+	}
+	if discountBps > npvBpsScale {
+		discountBps = npvBpsScale
+	}
+
+	vested := VestedAt(spec, now)
+	claimable := vested - withdrawn
+	if claimable < 0 {
+		claimable = 0
+	}
+	if claimable > rem {
+		claimable = rem
+	}
+	future := rem - claimable
+	if future == 0 || discountBps == 0 {
+		return NPVQuote{
+			RemainingLocked: rem,
+			ClaimableNow:    claimable,
+			FutureCashflow:  future,
+			FutureNPV:       future,
+			TotalNPV:        rem,
+			HaircutBps:      0,
+		}
+	}
+
+	effNow := EffectiveTime(spec, now)
+	var futureNPV int64
+
+	if spec.Kind == CurveTranche {
+		// Discount each remaining future tranche at its exact UnlockAt horizon.
+		withdrawnLeft := withdrawn
+		for _, tr := range spec.Tranches {
+			trRem := tr.Amount
+			if (!tr.RequireApproval || tr.Approved) && withdrawnLeft > 0 {
+				if withdrawnLeft >= trRem {
+					withdrawnLeft -= trRem
+					trRem = 0
+				} else {
+					trRem -= withdrawnLeft
+					withdrawnLeft = 0
+				}
+			}
+			if trRem <= 0 {
+				continue
+			}
+			if effNow >= tr.UnlockAt && (!tr.RequireApproval || tr.Approved) {
+				// Already counted in claimableNow
+				continue
+			}
+			dt := tr.UnlockAt - effNow
+			if dt < 0 {
+				dt = 0
+			}
+			futureNPV += discountCashflow(trRem, dt, discountBps)
+		}
+	} else {
+		// Exact 12-slice midpoint quadrature over [startSlice, spec.End] using VestedAt
+		// captures Linear, Cliff lump-sums, AND back-loaded Exponential (t^2/t^3/t^4) shapes!
+		const slices = int64(12)
+		startT := effNow
+		if spec.Start > startT {
+			startT = spec.Start
+		}
+		if startT >= spec.End {
+			futureNPV = future
+		} else {
+			span := spec.End - startT
+			clean := spec
+			clean.PausedAt = 0
+			clean.TotalPaused = 0
+			prevV := vested
+			if vStart := VestedAt(clean, startT); vStart > prevV {
+				prevV = vStart
+			}
+			var accounted int64
+			for i := int64(1); i <= slices; i++ {
+				t0 := startT + MulDiv(span, i-1, slices)
+				t1 := startT + MulDiv(span, i, slices)
+				var v1 int64
+				if i == slices {
+					v1 = spec.Deposit
+				} else {
+					v1 = VestedAt(clean, t1)
+				}
+				dv := v1 - prevV
+				if dv < 0 {
+					dv = 0
+				}
+				if accounted+dv > future {
+					dv = future - accounted
+				}
+				if dv > 0 {
+					dtMid := ((t0 + t1) / 2) - effNow
+					futureNPV += discountCashflow(dv, dtMid, discountBps)
+					accounted += dv
+				}
+				prevV = v1
+			}
+			if leftover := future - accounted; leftover > 0 {
+				futureNPV += discountCashflow(leftover, spec.End-effNow, discountBps)
+			}
+		}
+	}
+
+	if futureNPV > future {
+		futureNPV = future
+	}
+	totalNPV := claimable + futureNPV
+	haircutBps := int64(0)
+	if rem > totalNPV {
+		haircutBps = MulDiv(rem-totalNPV, npvBpsScale, rem)
+	}
+	return NPVQuote{
+		RemainingLocked: rem,
+		ClaimableNow:    claimable,
+		FutureCashflow:  future,
+		FutureNPV:       futureNPV,
+		TotalNPV:        totalNPV,
+		HaircutBps:      haircutBps,
+	}
 }

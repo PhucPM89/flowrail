@@ -82,6 +82,10 @@ var (
 	nextCfgPropID   uint64
 	cancelProposals = avl.NewTree() // paddedID -> *CancelProposal
 	nextCanPropID   uint64
+	streamedInCount int
+	streamedInTotal int64
+	lastHookStream  uint64
+	reenterBlocked  bool
 )
 
 func init(cur realm) {
@@ -273,6 +277,34 @@ func TreasuryGRC20Balance(assetKey string) int64 {
 // TreasuryAddress returns this DAO realm's custody address for funding with ugnot or GRC20 tokens.
 func TreasuryAddress() address {
 	return daoAddr
+}
+
+// EnableRevenueHook registers this DAO realm as a strongly-typed Go `flowrail.StreamReceiver`
+// so incoming protocol revenue streams settled into FlowDAO trigger atomic on-chain accounting
+// with zero ABI encoding and full reentrancy protection.
+func EnableRevenueHook(cur realm) {
+	assertMember(cur.Previous().Address())
+	flowrail.RegisterReceiverHook(cross(cur), flowrail.StreamReceiverFunc(func(cur realm, streamID uint64, assetKey string, amount int64) {
+		streamedInCount++
+		streamedInTotal += amount
+		lastHookStream = streamID
+		// Verify Flowrail's reentrancyLock blocks any reentrant callback into Flowrail!
+		if r := revive(func() { flowrail.WithdrawFor(cross(cur), streamID) }); r != nil {
+			reenterBlocked = true
+		}
+		chain.Emit("DAORevenueStreamReceived", "stream_id", strconv.FormatUint(streamID, 10), "asset", assetKey, "amount", strconv.FormatInt(amount, 10))
+	}))
+}
+
+// DisableRevenueHook unregisters FlowDAO's typed StreamReceiver hook on Flowrail.
+func DisableRevenueHook(cur realm) {
+	assertMember(cur.Previous().Address())
+	flowrail.UnregisterReceiverHook(cross(cur))
+}
+
+// StreamedRevenueStats returns (hookCount, totalAmountReceived, lastStreamID) tracked by OnStreamWithdraw.
+func StreamedRevenueStats() (int, int64, uint64) {
+	return streamedInCount, streamedInTotal, lastHookStream
 }
 
 // ProposeStream submits a governance proposal to fund a native ugnot contributor stream on Flowrail.
