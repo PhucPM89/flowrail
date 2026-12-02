@@ -276,14 +276,17 @@ export default function FlowrailApp() {
       const next = prev.map((s) => {
         if (s.id !== id) return s;
         const vested = vestedAtBigInt(s, tNow);
+        const withdrawn = BigInt(s.withdrawn);
         const rem = BigInt(s.remainingLocked);
-        const payout = vested > BigInt(s.withdrawn) ? (vested - BigInt(s.withdrawn) > rem ? rem : vested - BigInt(s.withdrawn)) : 0n;
-        const refund = rem - payout;
+        const claimable = vested > withdrawn ? (vested - withdrawn > rem ? rem : vested - withdrawn) : 0n;
+        const refund = rem - claimable;
+        // Pull-Safe Cancel parity: refund unvested immediately, keep vested claimable locked for pull withdrawal
         return {
           ...s,
-          withdrawn: (BigInt(s.withdrawn) + payout).toString(),
+          canceledVested: (withdrawn + claimable).toString(),
           refunded: (BigInt(s.refunded) + refund).toString(),
-          remainingLocked: "0",
+          remainingLocked: claimable.toString(),
+          pausedAt: 0,
           status: 2 as const,
           statusName: "Canceled",
           canceledAt: tNow,

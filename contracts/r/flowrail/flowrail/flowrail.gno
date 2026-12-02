@@ -170,9 +170,12 @@ func createStreamInternal(
 	if !cancelable && cancelDeadline > 0 {
 		panic("flowrail: irrevocable stream cannot set cancel deadline")
 	}
+	now := time.Now().Unix()
+	if recordNewDeposit && now > MaxBackdateSec && spec.Start < now-MaxBackdateSec {
+		panic("flowrail: start backdate exceeds 365-day limit")
+	}
 	nextStreamID++
 	id := nextStreamID
-	now := time.Now().Unix()
 
 	s := &Stream{
 		ID:             id,
@@ -662,6 +665,9 @@ func withdrawInternal(id uint64, amount int64, to address, requireRecipient bool
 	if requireRecipient && caller != s.Recipient {
 		panic("flowrail: only recipient can withdraw")
 	}
+	if !requireRecipient && s.DisableExternalCrank {
+		panic("flowrail: external WithdrawFor disabled for vault-custodied stream (use vault ClaimToOwner)")
+	}
 	dest := to
 	if dest == "" {
 		dest = s.Recipient
@@ -740,7 +746,9 @@ func TopUp(cur realm, id uint64, addAmount int64) {
 	}
 
 	dur := s.Spec.End - s.Spec.Start
-	extraDur := flowcurve.MulDiv(dur, addAmount, s.Spec.Deposit)
+	// Use exact ceil(dur * addAmount / Deposit) so TopUp NEVER increases the effective
+	// vesting rate or causes an instantaneous retroactive vesting jump at `now`.
+	extraDur := flowcurve.MulDivCeil(dur, addAmount, s.Spec.Deposit)
 	if extraDur <= 0 {
 		panic("flowrail: top up amount too small to extend duration")
 	}
@@ -1043,6 +1051,7 @@ func TransferStream(cur realm, id uint64, newRecipient address) {
 	oldRecipient := s.Recipient
 	s.Recipient = newRecipient
 	s.ApprovedOperator = ""
+	s.DisableExternalCrank = false
 	reindexRecipient(s, oldRecipient, newRecipient)
 
 	chain.Emit(
@@ -1110,6 +1119,9 @@ func TransferStreamFrom(cur realm, id uint64, from, to address) {
 
 	s.Recipient = to
 	s.ApprovedOperator = ""
+	// When an operator code realm (such as the GRC721 Receipt Vault) pulls custody into itself,
+	// lock out permissionless WithdrawFor so third-party crankers can never trap funds on vaultAddr.
+	s.DisableExternalCrank = cur.Previous().PkgPath() != "" && to == caller
 	reindexRecipient(s, from, to)
 
 	chain.Emit(
@@ -1139,8 +1151,8 @@ func SplitStream(cur realm, id uint64, newRecipient address, bps int64) (keepID 
 	if s.Status != StatusActive {
 		panic("flowrail: only active streams can be split")
 	}
-	if s.Spec.Kind == flowcurve.CurveTranche {
-		panic("flowrail: milestone tranche streams cannot be percentage-split")
+	if s.Spec.Kind == flowcurve.CurveTranche || s.Spec.Kind == flowcurve.CurveExponential {
+		panic("flowrail: tranche and exponential streams cannot be percentage-split")
 	}
 	if s.SplitDepth >= MaxSplitDepth {
 		panic("flowrail: max split depth reached")
@@ -1197,15 +1209,6 @@ func SplitStream(cur realm, id uint64, newRecipient address, bps int64) (keepID 
 	audit.ActiveLocked -= claimable
 
 	buildChildSpec := func(amt int64) flowcurve.CurveSpec {
-		if s.Spec.Kind == flowcurve.CurveExponential {
-			return flowcurve.CurveSpec{
-				Kind:    flowcurve.CurveExponential,
-				Deposit: amt,
-				Start:   segStart,
-				End:     effEnd,
-				Power:   s.Spec.Power,
-			}
-		}
 		if s.Spec.Kind == flowcurve.CurveCliffLinear {
 			adjCliff := s.Spec.Cliff + s.Spec.TotalPaused
 			if now < adjCliff && adjCliff <= effEnd {
@@ -1590,8 +1593,20 @@ func ListStreamsJSON(offset, limit int) string {
 	return b.String()
 }
 
-// ListUserStreamsJSON returns all streams for `addr` filtered by role ("sender", "recipient", or "all").
+// ListUserStreamsJSON returns up to 100 most recent streams for `addr` filtered by role ("sender", "recipient", or "all").
 func ListUserStreamsJSON(addr address, role string) string {
+	return ListUserStreamsPageJSON(addr, role, 0, 100)
+}
+
+// ListUserStreamsPageJSON returns a bounded paginated JSON array of streams for `addr`
+// (newest first), preventing query gas exhaustion for high-volume DAO treasuries.
+func ListUserStreamsPageJSON(addr address, role string, offset, limit int) string {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 25
+	}
 	now := time.Now().Unix()
 	seen := make(map[uint64]bool)
 	var ids []uint64
@@ -1616,11 +1631,21 @@ func ListUserStreamsJSON(addr address, role string) string {
 
 	var b strings.Builder
 	b.WriteByte('[')
+	emitted := 0
+	skipped := 0
 	for i := len(ids) - 1; i >= 0; i-- {
-		if i < len(ids)-1 {
+		if skipped < offset {
+			skipped++
+			continue
+		}
+		if emitted >= limit {
+			break
+		}
+		if emitted > 0 {
 			b.WriteByte(',')
 		}
 		b.WriteString(mustGetStream(ids[i]).ToJSON(now))
+		emitted++
 	}
 	b.WriteByte(']')
 	return b.String()

@@ -63,9 +63,19 @@ func TestCrossRealmDAOStreamingLifecycle(cur realm, t *testing.T) {
 		t.Fatalf("unexpected cross-realm stream state: %+v", st)
 	}
 
-	// 4. Advance 400s (40% = 800k vested) -> DAO cancels within 600s window -> 1.2M refunded to DAO, 800k pull-claimable by contrib!
+	// 4. Advance 400s (40% = 800k vested) -> Single member MUST NOT unilaterally cancel!
 	setCtx(founder, 0, t0+400)
-	claimable, refunded := CancelDAOStream(cross(cur), pid)
+	if r := revive(func() { CancelDAOStream(cross(cur), pid) }); r == nil {
+		t.Fatalf("HIGH: single member bypassed quorum via CancelDAOStream!")
+	}
+	// Quorum-gated ProposeCancelStream -> VoteCancelProposal -> ExecuteCancelProposal!
+	canID := ProposeCancelStream(cross(cur), pid, "Reallocate grant budget")
+	if r := revive(func() { ExecuteCancelProposal(cross(cur), canID) }); r == nil {
+		t.Fatalf("cancel proposal executed without reaching quorum!")
+	}
+	setCtx(member2, 0, t0+400)
+	VoteCancelProposal(cross(cur), canID)
+	claimable, refunded := ExecuteCancelProposal(cross(cur), canID)
 	if claimable != 800_000 || refunded != 1_200_000 {
 		t.Fatalf("expected claimable=800000 refunded=1200000, got %d / %d", claimable, refunded)
 	}
@@ -76,6 +86,10 @@ func TestCrossRealmDAOStreamingLifecycle(cur realm, t *testing.T) {
 	rendered := Render("")
 	if !strings.Contains(rendered, "FlowDAO") || !strings.Contains(rendered, "Executed") {
 		t.Fatalf("unexpected DAO render:\n%s", rendered)
+	}
+	jsonState := GetDAOStateJSON()
+	if !strings.Contains(jsonState, `"treasuryBalanceUgnot"`) || !strings.Contains(jsonState, `"proposals"`) {
+		t.Fatalf("unexpected DAO JSON state: %s", jsonState)
 	}
 }
 
@@ -170,5 +184,25 @@ func TestSingleMemberCannotHijackQuorum(cur realm, t *testing.T) {
 	ExecuteConfigProposal(cross(cur), cfgID)
 	if memberCount != 3 || quorum != 2 {
 		t.Fatalf("expected memberCount=3 quorum=2 after config proposal, got %d/%d", memberCount, quorum)
+	}
+
+	// HIGH #3B Regression: Expelled ex-member's prior vote MUST NOT count toward quorum!
+	contrib := testutils.TestAddress("hijack_contrib")
+	setUser(founder, t0+30)
+	propID := ProposeStream(cross(cur), contrib, 100_000, 1000, true, 0, "Pending Grant")
+	setUser(member2, t0+35)
+	Vote(cross(cur), propID) // now 2 votes (founder + member2), NOT executed yet
+
+	// Founder + member3 expel compromised member2 via ConfigProposal
+	setUser(founder, t0+40)
+	expelID := ProposeMemberChange(cross(cur), member2, false, 2, "Expel compromised member2")
+	setUser(member3, t0+45)
+	VoteConfigProposal(cross(cur), expelID)
+	ExecuteConfigProposal(cross(cur), expelID)
+
+	// Now ONLY founder's vote is active (1 < quorum 2) -> ExecuteProposal MUST PANIC!
+	setUser(founder, t0+50)
+	if r := revive(func() { ExecuteProposal(cross(cur), propID) }); r == nil {
+		t.Fatalf("HIGH: expelled ex-member's phantom vote allowed ExecuteProposal!")
 	}
 }

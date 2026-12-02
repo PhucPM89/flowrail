@@ -44,6 +44,7 @@ export interface StreamDTO {
   cancelDeadline?: number;
   pausable: boolean;
   transferable: boolean;
+  disableExternalCrank?: boolean;
   createdAt: number;
   canceledAt: number;
   memo: string;
@@ -323,6 +324,47 @@ export interface FlowDAOStateDTO {
 
 export async function fetchLiveDAOState(rpcUrl: string, daoPkgPath: string): Promise<FlowDAOStateDTO | null> {
   if (!daoPkgPath) return null;
+  // Prefer deterministic JSON endpoint (v3+ flowdao), with graceful fallback to
+  // Markdown parsing for live v2 flowdao (supports both 7-col v2 & 8-col v3 tables).
+  try {
+    const rawJson = await abciQuery(rpcUrl, "vm/qeval", `${daoPkgPath}.GetDAOStateJSON()`);
+    const parsed = JSON.parse(parseQEvalString(rawJson)) as {
+      daoPkgPath: string;
+      treasuryAddr: string;
+      treasuryBalanceUgnot: string;
+      members: number;
+      quorum: number;
+      proposals: {
+        id: number;
+        memo: string;
+        recipient: string;
+        amount: string;
+        votes: string;
+        status: string;
+        streamId: number;
+      }[];
+    };
+    return {
+      daoPkgPath: parsed.daoPkgPath || daoPkgPath,
+      treasuryAddr: parsed.treasuryAddr,
+      treasuryBalanceUgnot: parsed.treasuryBalanceUgnot,
+      members: parsed.members,
+      quorum: parsed.quorum,
+      proposals: parsed.proposals.map((p) => ({
+        id: p.id,
+        memo: p.memo,
+        recipient: p.recipient,
+        amountUgnot: p.amount,
+        votes: p.votes,
+        status: p.status,
+        streamId: p.streamId,
+      })),
+      rawMarkdown: "",
+    };
+  } catch {
+    // fallback to qrender for v2 flowdao on onyx-1
+  }
+
   try {
     const md = await abciQuery(rpcUrl, "vm/qrender", `${daoPkgPath}:`);
     const addrMatch = md.match(/DAO Treasury Address:\*\*\s*`([^`]+)`/);
@@ -333,16 +375,36 @@ export async function fetchLiveDAOState(rpcUrl: string, daoPkgPath: string): Pro
     const proposals: FlowDAOProposalDTO[] = [];
     const lines = md.split("\n");
     for (const line of lines) {
-      const m = line.match(/^\|\s*#(\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*(\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|/);
-      if (m) {
-        const streamMatch = m[7].match(/#(\d+)/);
+      // 8-column (v3 with Asset column)
+      const m8 = line.match(
+        /^\|\s*#(\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|\s*(\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|/
+      );
+      if (m8) {
+        const streamMatch = m8[8].match(/#(\d+)/);
         proposals.push({
-          id: Number(m[1]),
-          memo: m[2].trim(),
-          recipient: m[3].trim(),
-          amountUgnot: m[4].trim(),
-          votes: m[5].trim(),
-          status: m[6].trim(),
+          id: Number(m8[1]),
+          memo: m8[2].trim(),
+          recipient: m8[4].trim(),
+          amountUgnot: m8[5].trim(),
+          votes: m8[6].trim(),
+          status: m8[7].trim(),
+          streamId: streamMatch ? Number(streamMatch[1]) : 0,
+        });
+        continue;
+      }
+      // 7-column (v2 live on onyx-1)
+      const m7 = line.match(
+        /^\|\s*#(\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*(\d+)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|/
+      );
+      if (m7) {
+        const streamMatch = m7[7].match(/#(\d+)/);
+        proposals.push({
+          id: Number(m7[1]),
+          memo: m7[2].trim(),
+          recipient: m7[3].trim(),
+          amountUgnot: m7[4].trim(),
+          votes: m7[5].trim(),
+          status: m7[6].trim(),
           streamId: streamMatch ? Number(streamMatch[1]) : 0,
         });
       }
@@ -565,7 +627,7 @@ export function createSandboxData(nowSec: number): {
       transferable: true,
       createdAt: nowSec - 30000,
       canceledAt: 0,
-      memo: "Gnome Tavern 6-Month Builder Retention Milestones",
+      memo: "Milestone-Gated Protocol Grant Tranches",
       tranches: [
         { index: 0, unlockAt: nowSec - 15000, amount: "1000000000", requireApproval: false, approved: false },
         { index: 1, unlockAt: nowSec - 2000, amount: "1500000000", requireApproval: true, approved: false },

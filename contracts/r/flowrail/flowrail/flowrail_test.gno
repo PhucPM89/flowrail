@@ -390,4 +390,39 @@ func TestAuditAdversarialEdgeCases(cur realm, t *testing.T) {
 	if ok, msg := VerifyAccounting("ugnot"); !ok {
 		t.Fatalf("ugnot accounting broken after adversarial tests: %s", msg)
 	}
+
+	// 4. Round-4 Regression: Non-divisible TopUp MUST NOT cause an instant retroactive vesting jump!
+	resetState()
+	setTime(1_796_000_000)
+	simulateUserSend(sender, 1_000)
+	topID := CreateLinear(cross(cur), bob, "ugnot", 1_000, 1_796_000_000, 1_796_000_100, true, true, true, "topup precision")
+	setTime(1_796_000_090)
+	vestedBefore := GetStream(topID).VestedAt(1_796_000_090)
+	simulateUserSend(sender, 19)
+	TopUp(cross(cur), topID, 19)
+	vestedAfter := GetStream(topID).VestedAt(1_796_000_090)
+	if vestedAfter > vestedBefore {
+		t.Fatalf("TopUp caused instant vesting jump: before=%d after=%d", vestedBefore, vestedAfter)
+	}
+
+	// 5. Round-4 Regression: Splitting CurveExponential MUST panic (prevents convexity reset rug).
+	simulateUserSend(sender, 1_000_000)
+	expID := CreateExponential(cross(cur), bob, "ugnot", 1_000_000, 1_796_000_090, 1_796_010_090, 3, false, false, true, "cubic")
+	setTime(1_796_005_090)
+	simulateUserSend(bob, 0)
+	assertPanics(t, "split exponential stream", func() {
+		SplitStream(cross(cur), expID, carol, 5000)
+	})
+
+	// 6. Round-4 Regression: Absurd >365d backdating (history-day DoS pollution) MUST panic.
+	simulateUserSend(sender, 1_000_000)
+	assertPanics(t, "backdate > 365 days", func() {
+		CreateLinear(cross(cur), bob, "ugnot", 1_000_000, 86400, 1_796_010_000, true, false, true, "history dos")
+	})
+
+	// 7. Paginated ListUserStreamsPageJSON returns valid bounded slice
+	page := ListUserStreamsPageJSON(bob, "recipient", 0, 1)
+	if !strings.HasPrefix(page, "[{") || !strings.HasSuffix(page, "}]") {
+		t.Fatalf("unexpected paginated user streams JSON: %s", page)
+	}
 }

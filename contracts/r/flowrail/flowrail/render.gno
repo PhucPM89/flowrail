@@ -289,7 +289,9 @@ func renderUser(res *mux.ResponseWriter, req *mux.Request) {
 			return
 		}
 		tbl := mdtable.Table{Headers: []string{"ID", "Curve", "Status", "Counterparty", "Deposit", "Withdrawable", "Action"}}
-		for i := len(ids) - 1; i >= 0; i-- {
+		shown := 0
+		for i := len(ids) - 1; i >= 0 && shown < 50; i-- {
+			shown++
 			s := mustGetStream(ids[i])
 			idStr := strconv.FormatUint(s.ID, 10)
 			cp := s.Sender

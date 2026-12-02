@@ -16,6 +16,7 @@ const (
 	MaxCommitteeMembers = 15
 	BpsScale            = int64(10_000)
 	SecondsPerDay       = int64(86400)
+	MaxBackdateSec      = int64(365 * 86400)
 )
 
 // EpochEntry records an asset's scheduled unlock mass for a specific UTC day (ts / 86400).
@@ -78,11 +79,12 @@ type Stream struct {
 	CancelDeadline int64 // 0 = anytime while cancelable; >0 = sender can cancel only while now <= CancelDeadline
 	Pausable       bool
 	Transferable   bool
-	CreatedAt          int64
-	CanceledAt         int64
-	Memo               string
-	ApprovedOperator   address        // single-stream ERC-721-style operator for atomic 1-tx wraps/zaps
-	CommitteeMembers   []address      // optional immutable M-of-N milestone committee (empty = single-sender mode)
+	CreatedAt            int64
+	CanceledAt           int64
+	Memo                 string
+	ApprovedOperator     address        // single-stream ERC-721-style operator for atomic 1-tx wraps/zaps
+	DisableExternalCrank bool           // true when custodied by a wrapper vault (blocks WithdrawFor trapping funds in vaultAddr)
+	CommitteeMembers     []address      // optional immutable M-of-N milestone committee (empty = single-sender mode)
 	CommitteeThreshold int            // required unique committee votes per gated tranche
 	TrancheApprovals   []TrancheVotes // per-tranche voter list when CommitteeMembers is set
 	RateDeltaEntries   []EpochEntry   // recorded O(1) slope-delta daily emission contributions
@@ -264,7 +266,7 @@ func (s *Stream) ToJSON(now int64) string {
 			`"canceledVested":"%d","remainingLocked":"%d","vestedNow":"%d","withdrawableNow":"%d","flowRatePerSec":"%d","progressBps":%d,`+
 			`"start":%d,"end":%d,"effectiveEnd":%d,"cliff":%d,"cliffAmount":"%d","power":%d,`+
 			`"pausedAt":%d,"totalPaused":%d,"status":%d,"statusName":"%s",`+
-			`"cancelable":%t,"cancelDeadline":%d,"pausable":%t,"transferable":%t,"createdAt":%d,"canceledAt":%d,`+
+			`"cancelable":%t,"cancelDeadline":%d,"pausable":%t,"transferable":%t,"disableExternalCrank":%t,"createdAt":%d,"canceledAt":%d,`+
 			`"committeeThreshold":%d,"committeeMembers":%s,"memo":"%s","tranches":%s,"chainNow":%d}`,
 		s.ID, s.ParentID, s.SplitDepth, s.Sender.String(), s.Recipient.String(),
 		escapeJSON(s.AssetKey), escapeJSON(s.Symbol), s.Decimals,
@@ -275,7 +277,7 @@ func (s *Stream) ToJSON(now int64) string {
 		s.Spec.Start, s.Spec.End, flowcurve.EffectiveEnd(s.Spec, now),
 		s.Spec.Cliff, s.Spec.CliffAmount, s.Spec.Power,
 		s.Spec.PausedAt, s.Spec.TotalPaused, uint8(s.Status), s.Status.String(),
-		s.Cancelable, s.CancelDeadline, s.Pausable, s.Transferable, s.CreatedAt, s.CanceledAt,
+		s.Cancelable, s.CancelDeadline, s.Pausable, s.Transferable, s.DisableExternalCrank, s.CreatedAt, s.CanceledAt,
 		s.CommitteeThreshold, cb.String(), escapeJSON(s.Memo), tb.String(), now,
 	)
 }

@@ -117,6 +117,33 @@ func MulDiv(a, b, denom int64) int64 {
 	return int64(q)
 }
 
+// MulDivCeil computes ceil(a * b / denom) using exact 128-bit intermediate
+// arithmetic so a * b never overflows int64 and rounding never accelerates vesting.
+func MulDivCeil(a, b, denom int64) int64 {
+	if a < 0 || b < 0 {
+		panic("flowcurve: MulDivCeil negative operand")
+	}
+	if denom <= 0 {
+		panic("flowcurve: MulDivCeil non-positive denominator")
+	}
+	if a == 0 || b == 0 {
+		return 0
+	}
+	hi, lo := bits.Mul64(uint64(a), uint64(b))
+	d := uint64(denom)
+	if hi >= d {
+		panic("flowcurve: MulDivCeil quotient overflow")
+	}
+	q, rem := bits.Div64(hi, lo, d)
+	if rem > 0 {
+		q++
+	}
+	if q > uint64(math.MaxInt64) {
+		panic("flowcurve: MulDivCeil int64 overflow")
+	}
+	return int64(q)
+}
+
 // ValidateSpec verifies all structural and arithmetic invariants of a CurveSpec.
 func ValidateSpec(spec CurveSpec) error {
 	if spec.Deposit <= 0 {

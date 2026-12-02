@@ -62,7 +62,14 @@ func TestGRC721StreamReceiptLifecycle(cur realm, t *testing.T) {
 		t.Fatalf("GRC721 transfer failed: owner=%s", OwnerOf(tid))
 	}
 
-	// 5. Advance to t0+500 (50% = 2 GNOT vested). Permissionless ClaimToOwner routes 2 GNOT directly to Bob!
+	// 5. CRITICAL #1 Regression: Permissionless flowrail.WithdrawFor(sid) MUST PANIC while wrapped
+	//    so nobody can trap NFT holder funds inside vaultAddr!
+	setUser(attacker, 0, t0+500)
+	if r := revive(func() { flowrail.WithdrawFor(cross(cur), sid) }); r == nil {
+		t.Fatalf("CRITICAL: WithdrawFor succeeded on vault-custodied stream and trapped funds!")
+	}
+
+	// Advance to t0+500 (50% = 2 GNOT vested). Permissionless ClaimToOwner routes 2 GNOT directly to Bob!
 	bobBefore := banker.NewReadonlyBanker().GetCoin(bob, "ugnot")
 	setUser(sender, 0, t0+500)
 	claimed := ClaimToOwner(cross(cur), sid)
@@ -110,4 +117,34 @@ func TestGRC721StreamReceiptLifecycle(cur realm, t *testing.T) {
 		t.Fatalf("zombie NFT left behind after unwrapping canceled stream: supply=%d", TotalSupply())
 	}
 	_ = tid2
+
+	// 9. CRITICAL #2 Regression: IsCollateralGrade MUST reject Pausable streams, Unapproved Milestone Tranches,
+	//    and Unwrapped streams!
+	// 9a) Unwrapped stream cannot be collateral grade
+	if IsCollateralGrade(sid) {
+		t.Fatalf("unwrapped stream must NOT be collateral grade")
+	}
+	// 9b) Irrevocable BUT Pausable stream (infinite-freeze rug) MUST NOT be collateral grade!
+	setUser(sender, 2_000_000, t0+2000)
+	sidPausable := flowrail.CreateLinear(cross(cur), alice, flowrail.NativeDenom, 2_000_000, t0+2000, t0+3000, false, true, true, "Pausable Trap")
+	setUser(alice, 0, t0+2000)
+	flowrail.ApproveOperator(cross(cur), sidPausable, VaultAddress())
+	Wrap(cross(cur), sidPausable)
+	if IsCollateralGrade(sidPausable) {
+		t.Fatalf("CRITICAL: Pausable stream falsely marked AAA collateral grade!")
+	}
+	// 9c) Irrevocable CurveTranche with unapproved gated milestone MUST NOT be collateral grade until approved!
+	setUser(sender, 2_000_000, t0+2000)
+	sidTranche := flowrail.CreateTranche(cross(cur), alice, flowrail.NativeDenom, t0+2000, t0+3000, "902500,903000", "1000000,1000000", "0,1", false, true, "Gated Tranche Trap")
+	setUser(alice, 0, t0+2000)
+	flowrail.ApproveOperator(cross(cur), sidTranche, VaultAddress())
+	Wrap(cross(cur), sidTranche)
+	if IsCollateralGrade(sidTranche) {
+		t.Fatalf("CRITICAL: Unapproved milestone tranche falsely marked AAA collateral grade!")
+	}
+	setUser(sender, 0, t0+2000)
+	flowrail.ApproveMilestone(cross(cur), sidTranche, 1)
+	if !IsCollateralGrade(sidTranche) {
+		t.Fatalf("expected fully approved irrevocable tranche stream to become AAA collateral grade")
+	}
 }

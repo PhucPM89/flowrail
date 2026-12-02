@@ -279,17 +279,19 @@ export function StreamDetailModal({
                 Withdraw Max
               </button>
 
-              <button
-                disabled={busy || withdrawable <= 0n}
-                onClick={() => runAction(() => onWithdrawFor(stream.id), "WithdrawFor (Cranker)")}
-                title="Permissionless cranker: anyone can push vested funds directly to the recipient"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
-              >
-                <ArrowDownToLine className="h-3.5 w-3.5" />
-                Crank Payout (WithdrawFor)
-              </button>
+              {!stream.disableExternalCrank && (
+                <button
+                  disabled={busy || withdrawable <= 0n}
+                  onClick={() => runAction(() => onWithdrawFor(stream.id), "WithdrawFor (Cranker)")}
+                  title="Permissionless cranker: anyone can push vested funds directly to the recipient"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+                >
+                  <ArrowDownToLine className="h-3.5 w-3.5" />
+                  Crank Payout (WithdrawFor)
+                </button>
+              )}
 
-              {stream.transferable && stream.status === 0 && stream.curveKind !== 2 && (
+              {stream.transferable && stream.status === 0 && stream.curveKind !== 2 && stream.curveKind !== 3 && (
                 <button
                   disabled={busy}
                   onClick={() => togglePanel("split")}
@@ -464,7 +466,7 @@ export function StreamDetailModal({
                 <button
                   disabled={busy}
                   onClick={() => {
-                    const targetTs = nowSec + Math.max(60, Math.round(deadlineHours * 3600));
+                    const targetTs = Math.floor(nowSec) + Math.max(60, Math.round(deadlineHours * 3600));
                     runAction(() => onSetCancelDeadline(stream.id, targetTs), `Set Cancel Deadline (+${deadlineHours}h)`);
                   }}
                   className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"

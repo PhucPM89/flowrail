@@ -115,9 +115,14 @@ func TestStatefulRandomizedInvariantFuzz(cur realm, t *testing.T) {
 			}
 		} else if op == 3 {
 			if s.Status == StatusActive && s.Spec.Kind == flowcurve.CurveLinear && flowcurve.EffectiveTime(s.Spec, now) < s.Spec.End {
+				vestedBefore := s.VestedAt(now)
 				add := int64(500_000 + fuzzNext()%500_000)
 				simulateUserSend(s.Sender, add)
 				TopUp(cross(cur), pickID, add)
+				vestedAfter := GetStream(pickID).VestedAt(now)
+				if vestedAfter > vestedBefore {
+					t.Fatalf("step %d: TopUp caused instant vesting jump: before=%d after=%d", step, vestedBefore, vestedAfter)
+				}
 			}
 		} else if op == 4 {
 			if s.Status == StatusActive && s.Pausable && flowcurve.EffectiveTime(s.Spec, now) < s.Spec.End {
@@ -129,7 +134,7 @@ func TestStatefulRandomizedInvariantFuzz(cur realm, t *testing.T) {
 			}
 		} else if op == 5 {
 			effEnd := flowcurve.EffectiveEnd(s.Spec, now)
-			if s.Status == StatusActive && s.Transferable && s.SplitDepth < MaxSplitDepth && len(activeIDs) < 35 && now < effEnd {
+			if s.Status == StatusActive && s.Transferable && s.Spec.Kind != flowcurve.CurveExponential && s.SplitDepth < MaxSplitDepth && len(activeIDs) < 35 && now < effEnd {
 				vested := s.VestedAt(now)
 				rem := s.RemainingLocked()
 				claimable := vested - s.Withdrawn

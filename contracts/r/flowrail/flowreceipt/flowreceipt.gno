@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"gno.land/p/flowrail/flowcurve"
 	"gno.land/p/moul/mdtable/v0"
 	"gno.land/p/moul/txlink/v0"
 	"gno.land/p/nt/avl/v0"
@@ -165,17 +166,36 @@ func UnwrapStream(cur realm, streamID uint64) {
 	)
 }
 
-// IsCollateralGrade returns true if the wrapped stream is currently active and
-// irrevocably uncancellable — safe for DeFi lending/factoring collateral.
+// IsCollateralGrade returns true ONLY if the stream is genuinely wrapped in this
+// receipt vault and meets strict AAA DeFi collateral invariants:
+//   1. Wrapped in this vault (valid NFT owner & stream Recipient == vaultAddr)
+//   2. Active with positive remaining locked custody
+//   3. Irrevocable (!Cancelable or CancelDeadline has already passed)
+//   4. Unfreezable (!Pausable — sender cannot indefinitely halt vesting)
+//   5. Deterministic unlocks (for CurveTranche, every approval-gated tranche is already approved)
 func IsCollateralGrade(streamID uint64) bool {
-	s := flowrail.GetStream(streamID)
-	if s.Status != flowrail.StatusActive {
+	owner, err := token.OwnerOf(tokenIDFor(streamID))
+	if err != nil || !owner.IsValid() {
 		return false
 	}
-	if !s.Cancelable {
-		return true
+	s := flowrail.GetStream(streamID)
+	if s.Recipient != vaultAddr || s.Status != flowrail.StatusActive || s.RemainingLocked() <= 0 {
+		return false
 	}
-	return s.CancelDeadline > 0 && time.Now().Unix() > s.CancelDeadline
+	if s.Pausable {
+		return false
+	}
+	if s.Cancelable && !(s.CancelDeadline > 0 && time.Now().Unix() > s.CancelDeadline) {
+		return false
+	}
+	if s.Spec.Kind == flowcurve.CurveTranche {
+		for _, tr := range s.Spec.Tranches {
+			if tr.RequireApproval && !tr.Approved {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ---- Standard GRC721 Entrypoints (Marketplace & DeFi Compatible) ----

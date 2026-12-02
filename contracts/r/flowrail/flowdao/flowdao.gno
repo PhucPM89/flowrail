@@ -57,6 +57,19 @@ type ConfigProposal struct {
 	CreatedAt  int64
 }
 
+// CancelProposal represents a quorum-gated governance proposal to cancel an
+// already-executed Flowrail stream (prevents single-member sabotage).
+type CancelProposal struct {
+	ID         uint64
+	Proposer   address
+	ProposalID uint64
+	Memo       string
+	Votes      *avl.Tree
+	VoteCount  int
+	Executed   bool
+	CreatedAt  int64
+}
+
 var (
 	daoAddr         address
 	daoPkgPath      string
@@ -67,6 +80,8 @@ var (
 	nextPropID      uint64
 	configProposals = avl.NewTree() // paddedID -> *ConfigProposal
 	nextCfgPropID   uint64
+	cancelProposals = avl.NewTree() // paddedID -> *CancelProposal
+	nextCanPropID   uint64
 )
 
 func init(cur realm) {
@@ -92,6 +107,22 @@ func assertMember(addr address) {
 	if members.Get(addr.String()) == nil {
 		panic("flowdao: caller is not a DAO member")
 	}
+}
+
+// countActiveVotes recounts valid approvals strictly against the CURRENT
+// DAO member roster so expelled/revoked members can never leave phantom votes.
+func countActiveVotes(votes *avl.Tree) int {
+	if votes == nil {
+		return 0
+	}
+	active := 0
+	votes.Iterate("", "", func(voter string, _ any) bool {
+		if members.Get(voter) != nil {
+			active++
+		}
+		return false
+	})
+	return active
 }
 
 // AddMember allows direct council bootstrap ONLY while the DAO is still in its
@@ -179,7 +210,7 @@ func ExecuteConfigProposal(cur realm, id uint64) {
 	if cp.Executed {
 		panic("flowdao: config proposal already executed")
 	}
-	if cp.VoteCount < quorum {
+	if countActiveVotes(cp.Votes) < quorum {
 		panic("flowdao: config proposal quorum not reached")
 	}
 	cp.Executed = true
@@ -357,7 +388,7 @@ func ExecuteProposal(cur realm, id uint64) uint64 {
 	if p.Executed {
 		panic("flowdao: already executed")
 	}
-	if p.VoteCount < quorum {
+	if countActiveVotes(p.Votes) < quorum {
 		panic("flowdao: quorum not reached")
 	}
 
@@ -432,10 +463,14 @@ func ExecuteProposal(cur realm, id uint64) uint64 {
 	return streamID
 }
 
-// CancelDAOStream allows a DAO member to cancel an executed Flowrail stream
-// funded by this DAO (demonstrating full cross-realm lifecycle control).
+// CancelDAOStream allows direct stream cancellation ONLY while in single-member
+// bootstrap mode (memberCount == 1 && quorum == 1). In multi-member governance,
+// cancellation MUST pass a quorum vote via ProposeCancelStream -> VoteCancelProposal -> ExecuteCancelProposal.
 func CancelDAOStream(cur realm, proposalID uint64) (int64, int64) {
 	assertMember(cur.Previous().Address())
+	if memberCount > 1 || quorum > 1 {
+		panic("flowdao: multi-member DAO requires ProposeCancelStream + quorum vote")
+	}
 	v := proposals.Get(padID(proposalID))
 	if v == nil {
 		panic("flowdao: proposal not found")
@@ -445,6 +480,145 @@ func CancelDAOStream(cur realm, proposalID uint64) (int64, int64) {
 		panic("flowdao: proposal not executed")
 	}
 	return flowrail.Cancel(cross(cur), p.FlowrailStream)
+}
+
+// ProposeCancelStream submits a quorum-gated proposal to cancel an executed DAO stream.
+func ProposeCancelStream(cur realm, proposalID uint64, memo string) uint64 {
+	proposer := cur.Previous().Address()
+	assertMember(proposer)
+	v := proposals.Get(padID(proposalID))
+	if v == nil {
+		panic("flowdao: proposal not found")
+	}
+	p := v.(*Proposal)
+	if !p.Executed || p.FlowrailStream == 0 {
+		panic("flowdao: proposal not executed")
+	}
+	nextCanPropID++
+	cp := &CancelProposal{
+		ID:         nextCanPropID,
+		Proposer:   proposer,
+		ProposalID: proposalID,
+		Memo:       strings.TrimSpace(memo),
+		Votes:      avl.NewTree(),
+		VoteCount:  1,
+		CreatedAt:  time.Now().Unix(),
+	}
+	cp.Votes.Set(proposer.String(), true)
+	cancelProposals.Set(padID(cp.ID), cp)
+	chain.Emit("CancelProposalCreated", "id", strconv.FormatUint(cp.ID, 10), "proposal_id", strconv.FormatUint(proposalID, 10))
+	return cp.ID
+}
+
+// VoteCancelProposal records a DAO member's approval vote to cancel an executed stream.
+func VoteCancelProposal(cur realm, id uint64) int {
+	voter := cur.Previous().Address()
+	assertMember(voter)
+	v := cancelProposals.Get(padID(id))
+	if v == nil {
+		panic("flowdao: cancel proposal not found")
+	}
+	cp := v.(*CancelProposal)
+	if cp.Executed {
+		panic("flowdao: cancel proposal already executed")
+	}
+	if cp.Votes.Get(voter.String()) != nil {
+		panic("flowdao: already voted on cancel proposal")
+	}
+	cp.Votes.Set(voter.String(), true)
+	cp.VoteCount++
+	return countActiveVotes(cp.Votes)
+}
+
+// ExecuteCancelProposal executes a quorum-approved stream cancellation on Flowrail.
+func ExecuteCancelProposal(cur realm, id uint64) (int64, int64) {
+	assertMember(cur.Previous().Address())
+	v := cancelProposals.Get(padID(id))
+	if v == nil {
+		panic("flowdao: cancel proposal not found")
+	}
+	cp := v.(*CancelProposal)
+	if cp.Executed {
+		panic("flowdao: cancel proposal already executed")
+	}
+	if countActiveVotes(cp.Votes) < quorum {
+		panic("flowdao: cancel proposal quorum not reached")
+	}
+	pv := proposals.Get(padID(cp.ProposalID))
+	if pv == nil {
+		panic("flowdao: target proposal not found")
+	}
+	p := pv.(*Proposal)
+	if !p.Executed || p.FlowrailStream == 0 {
+		panic("flowdao: target proposal not executed")
+	}
+	cp.Executed = true
+	claimable, refunded := flowrail.Cancel(cross(cur), p.FlowrailStream)
+	chain.Emit("CancelProposalExecuted", "id", strconv.FormatUint(cp.ID, 10), "stream_id", strconv.FormatUint(p.FlowrailStream, 10))
+	return claimable, refunded
+}
+
+func escapeJSON(in string) string {
+	var b strings.Builder
+	for i := 0; i < len(in); i++ {
+		c := in[i]
+		switch c {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if c < 0x20 {
+				b.WriteByte(' ')
+			} else {
+				b.WriteByte(c)
+			}
+		}
+	}
+	return b.String()
+}
+
+// GetDAOStateJSON returns deterministic structured JSON for SDK/Web clients
+// (eliminating brittle Markdown scraping).
+func GetDAOStateJSON() string {
+	var pb strings.Builder
+	pb.WriteByte('[')
+	first := true
+	proposals.ReverseIterate("", "", func(_ string, val any) bool {
+		p := val.(*Proposal)
+		if !first {
+			pb.WriteByte(',')
+		}
+		first = false
+		activeVotes := countActiveVotes(p.Votes)
+		status := "Voting"
+		if p.Executed {
+			status = "Executed"
+		} else if activeVotes >= quorum {
+			status = "Ready"
+		}
+		assetKey := p.AssetKey
+		if assetKey == "" {
+			assetKey = "ugnot"
+		}
+		pb.WriteString(ufmt.Sprintf(
+			`{"id":%d,"memo":"%s","assetKey":"%s","recipient":"%s","amount":"%d","votes":"%d/%d","status":"%s","streamId":%d}`,
+			p.ID, escapeJSON(p.Memo), escapeJSON(assetKey), p.Recipient.String(), p.Amount, activeVotes, quorum, status, p.FlowrailStream,
+		))
+		return false
+	})
+	pb.WriteByte(']')
+
+	return ufmt.Sprintf(
+		`{"daoPkgPath":"%s","treasuryAddr":"%s","treasuryBalanceUgnot":"%d","members":%d,"quorum":%d,"proposals":%s}`,
+		escapeJSON(daoPkgPath), daoAddr.String(), TreasuryBalance(), memberCount, quorum, pb.String(),
+	)
 }
 
 func Render(_ string) string {
@@ -486,13 +660,14 @@ func Render(_ string) string {
 				assetLabel = p.AssetKey
 			}
 		}
+		activeVotes := countActiveVotes(p.Votes)
 		status := "Voting"
 		streamLink := "-"
 		if p.Executed {
 			status = "Executed"
 			flowrailWebPath := "/" + strings.TrimPrefix(flowrail.RealmPkgPath(), "gno.land/")
 			streamLink = ufmt.Sprintf("[Stream #%d](%s:stream/%d)", p.FlowrailStream, flowrailWebPath, p.FlowrailStream)
-		} else if p.VoteCount >= quorum {
+		} else if activeVotes >= quorum {
 			execURL := txlink.NewLink("ExecuteProposal").AddArgs("id", idStr).URL()
 			status = ufmt.Sprintf("[Execute Now](%s)", execURL)
 		}
@@ -502,7 +677,7 @@ func Render(_ string) string {
 			assetLabel,
 			p.Recipient.String()[:12] + "...",
 			strconv.FormatInt(p.Amount, 10),
-			ufmt.Sprintf("%d/%d", p.VoteCount, quorum),
+			ufmt.Sprintf("%d/%d", activeVotes, quorum),
 			status,
 			streamLink,
 		})

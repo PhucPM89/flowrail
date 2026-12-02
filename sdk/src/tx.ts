@@ -604,7 +604,17 @@ export function estimateTxGasAndDeposits(messages: GnoCallMessage[]): {
       fn === "SetCancelDeadline" ||
       fn === "ApproveMilestone" ||
       fn === "TransferStream" ||
+      fn === "TopUp" ||
+      fn === "ApproveOperator" ||
+      fn === "SetMilestoneCommittee" ||
       fn === "ProposeStream" ||
+      fn === "ProposeGRC20Stream" ||
+      fn === "ProposeMemberChange" ||
+      fn === "VoteConfigProposal" ||
+      fn === "ExecuteConfigProposal" ||
+      fn === "ProposeCancelStream" ||
+      fn === "VoteCancelProposal" ||
+      fn === "ExecuteCancelProposal" ||
       fn === "Vote"
     ) {
       msgGas = 14_000_000;
