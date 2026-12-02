@@ -10,7 +10,7 @@
 [![Cross-Realm DAO](https://img.shields.io/badge/FlowDAO-LIVE%20ON--CHAIN-8b5cf6?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate?style=for-the-badge)](#license)
 
-[**Explore Flowrail V2 Live**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2) · [**Live FlowDAO Realm**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao) · [**Proof-of-Lock Calendar**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:lock/ugnot) · [**Live Solvency Audit**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:audit) · [**Pure Math Package**](https://onyx.testnets.gno.land/p/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowcurve) · [**Security Model**](SECURITY.md)
+[**Live Web dApp (Vercel)**](https://flowrail-xi.vercel.app) · [**Flowrail V2 On-Chain**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2) · [**Live FlowDAO Realm**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao) · [**Proof-of-Lock Calendar**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:lock/ugnot) · [**Live Solvency Audit**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v2:audit) · [**Pure Math Package**](https://onyx.testnets.gno.land/p/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowcurve) · [**Security Model**](SECURITY.md)
 
 *Flowrail is an independent, community-built open-source protocol deployed on the `onyx-1` testnet and is not affiliated with or officially endorsed by Gno.land.*
 
