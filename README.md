@@ -4,6 +4,7 @@
 
 **Programmable Token Streaming, Milestone-Gated Vesting, Cross-Realm DAO Treasury Streaming & Proof-of-Lock Unlock Calendars**
 
+[![Demo Video](https://img.shields.io/badge/Demo%20Video-YouTube%20HD-ef4444?style=for-the-badge&logo=youtube)](https://youtu.be/LeTjxJ6nQPo)
 [![Testnet](https://img.shields.io/badge/Testnet-onyx--1%20%7C%20v1.8.0-10b981?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3)
 [![CI](https://img.shields.io/github/actions/workflow/status/PhucPM89/flowrail/ci.yml?branch=main&style=for-the-badge&label=CI%20%26%20Live%20Audit)](https://github.com/PhucPM89/flowrail/actions/workflows/ci.yml)
 [![VM Tests](https://img.shields.io/badge/GnoVM%20%2B%20SDK-39%2F39%20PASS-0ea5e9?style=for-the-badge)](#verification--real-internet-e2e-audit)
@@ -12,7 +13,7 @@
 [![Cross-Realm DAO](https://img.shields.io/badge/FlowDAO%20v3-LIVE%20%2B%20GO%20HOOK-8b5cf6?style=for-the-badge)](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao/v3)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate?style=for-the-badge)](#license)
 
-[**Live Web dApp (Vercel)**](https://flowrail-xi.vercel.app) · [**Flowrail V3 On-Chain**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3) · [**GRC721 Receipt Vault (`$FLOWREC`)**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowreceipt) · [**Live FlowDAO v3 (Typed Go Hook)**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao/v3) · [**Proof-of-Lock Calendar**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:lock/ugnot) · [**Live Solvency Audit**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:audit) · [**Pure Math (`flowcurve/v2`)**](https://onyx.testnets.gno.land/p/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowcurve/v2) · [**Security Model**](SECURITY.md)
+[**Watch 2-Min HD Demo**](https://youtu.be/LeTjxJ6nQPo) · [**Live Web dApp (Vercel)**](https://flowrail-xi.vercel.app) · [**Flowrail V3 On-Chain**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3) · [**GRC721 Receipt Vault (`$FLOWREC`)**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowreceipt) · [**Live FlowDAO v3 (Typed Go Hook)**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowdao/v3) · [**Proof-of-Lock Calendar**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:lock/ugnot) · [**Live Solvency Audit**](https://onyx.testnets.gno.land/r/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowrail/v3:audit) · [**Pure Math (`flowcurve/v2`)**](https://onyx.testnets.gno.land/p/g194547p4px66um57wdh9a58hlqkgckza77mgu58/flowcurve/v2) · [**Security Model**](SECURITY.md)
 
 *Flowrail is an independent, community-built open-source protocol deployed on the `onyx-1` testnet and is not affiliated with or officially endorsed by Gno.land.*
 
